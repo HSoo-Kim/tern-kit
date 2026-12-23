@@ -1,7 +1,9 @@
 --!strict
--- Projects Dashboard plugin for Tern (v1.1.0):
+-- Projects Dashboard plugin for Tern (v1.2.1):
 -- Apple / Linear-inspired workspace dashboard with:
 --   - Host scope segmented bar (All | Local | custom SSH hosts) with RTT & connection details
+--   - Per-project calibrated 12-color palette (auto-assigned + manual override) & working text shimmer
+--   - 4-way + center tab drag-to-split overlay (folder-splitter UX) via cx.layout:move
 --   - Switchable view modes: By Host / Flat vs By Group (with custom collapsible groups)
 --   - Sort mode toggle (Status vs Manual), uppercase prefix stripping toggle
 --   - Unread Done indicator, clickable Needs You / Done jump, elapsed time & async git branch badges
@@ -21,6 +23,7 @@ type Project = {
 	ssh: string?,
 	cwd: string,
 	group: string?,
+	color: string?,
 	pinned: boolean?,
 	source: string?,
 }
@@ -62,15 +65,24 @@ type ColorChoice = {
 local COLOR_CHOICES: { ColorChoice } = {
 	{ id = "blue", label = "Blue" },
 	{ id = "indigo", label = "Indigo" },
-	{ id = "teal", label = "Teal" },
-	{ id = "green", label = "Green" },
-	{ id = "amber", label = "Amber" },
+	{ id = "violet", label = "Violet" },
+	{ id = "pink", label = "Pink" },
 	{ id = "rose", label = "Rose" },
-	{ id = "purple", label = "Purple" },
+	{ id = "coral", label = "Coral" },
+	{ id = "amber", label = "Amber" },
+	{ id = "lime", label = "Lime" },
+	{ id = "green", label = "Green" },
+	{ id = "teal", label = "Teal" },
+	{ id = "sky", label = "Sky" },
 	{ id = "slate", label = "Slate" },
 }
 
-local VALID_COLORS: { [string]: boolean } = {}
+local AUTO_PALETTE: { string } = {
+	"blue", "amber", "teal", "violet", "coral", "green",
+	"sky", "pink", "lime", "indigo", "rose", "slate",
+}
+
+local VALID_COLORS: { [string]: boolean } = { purple = true }
 for _, c in COLOR_CHOICES do
 	VALID_COLORS[c.id] = true
 end
@@ -89,11 +101,11 @@ local mounted = false
 local lastModelSig = ""
 local refreshSidebar: (cx: WindowCx, force: boolean?) -> ()
 
--- Live tab transition & attention tracking
-local lastTabState: { [number]: ItemState } = {}
-local tabStateSince: { [number]: number } = {}
-local unreadDone: { [number]: boolean } = {}
-local lastAttentionTabId: number? = nil
+-- Live pane transition & attention tracking (keyed by pane ID so split tabs track each block independently)
+local lastPaneState: { [number]: ItemState } = {}
+local paneStateSince: { [number]: number } = {}
+local unreadDonePanes: { [number]: boolean } = {}
+local lastAttentionPaneId: number? = nil
 
 -- Non-blocking async git branch cache keyed by local cwd
 local gitBranchCache: { [string]: { branch: string, ts: number, pending: boolean } } = {}
@@ -406,6 +418,7 @@ local function loadStore(): Store
 					ssh = if type(p.ssh) == "string" and p.ssh ~= "" then p.ssh else nil,
 					cwd = p.cwd,
 					group = if type(p.group) == "string" and p.group ~= "" then p.group else nil,
+					color = if type(p.color) == "string" and VALID_COLORS[p.color] then p.color else nil,
 					pinned = p.pinned == true,
 					source = if type(p.source) == "string" then p.source else nil,
 				})
@@ -445,6 +458,9 @@ local function saveStore(store: Store)
 		end
 		if p.group and p.group ~= "" then
 			entry.group = p.group
+		end
+		if p.color and VALID_COLORS[p.color] then
+			entry.color = p.color
 		end
 		if p.pinned == true then
 			entry.pinned = true
@@ -585,16 +601,40 @@ local function formatElapsed(ms: number): string
 	end
 end
 
-local function resolveChildLabel(t: TabInfo, pInfo: PaneInfo?, ag: AgentBlock?, prog: string): (string, string, boolean)
-	-- 1. Explicit user tab rename always wins and is never stripped
-	if t.name and t.name ~= "" then
-		return t.name, t.name, true
+local function collectTreePanes(node: TabTree?, out: { number })
+	if not node then
+		return
 	end
-	-- 2. Live session/pane title (updates automatically on omp /rename or OSC title changes)
-	local rawTitle = if t.title and t.title ~= ""
-		then t.title
-		elseif pInfo and pInfo.title and pInfo.title ~= "" then pInfo.title
-		else ""
+	if type(node.pane) == "number" then
+		table.insert(out, node.pane)
+		return
+	end
+	for i = 1, #node do
+		collectTreePanes(node[i], out)
+	end
+end
+
+local function resolveChildLabel(
+	t: TabInfo,
+	pInfo: PaneInfo?,
+	ag: AgentBlock?,
+	prog: string,
+	isSplit: boolean,
+	paneIdx: number
+): (string, string, boolean)
+	local hasCustomName = (t.name ~= nil and t.name ~= "")
+	-- 1. For single-pane tabs, explicit user tab rename always wins and is never stripped
+	if not isSplit and hasCustomName then
+		local nm = t.name :: string
+		return nm, nm, true
+	end
+	-- 2. Live pane/session title (for split tabs, prefer each pane's own title so siblings stay distinct)
+	local rawTitle = if isSplit
+		then (if pInfo and pInfo.title and pInfo.title ~= "" then pInfo.title else "")
+		else (if t.title and t.title ~= ""
+			then t.title
+			elseif pInfo and pInfo.title and pInfo.title ~= "" then pInfo.title
+			else "")
 	if rawTitle ~= "" then
 		local cleaned = cleanSessionTitle(rawTitle)
 		if cleaned ~= "" then
@@ -613,28 +653,39 @@ local function resolveChildLabel(t: TabInfo, pInfo: PaneInfo?, ag: AgentBlock?, 
 			if isExePath then
 				cleaned = cleanProgramName(cleaned)
 			elseif isBareShell then
-				cleaned = "Shell"
+				cleaned = if isSplit then ("Shell " .. tostring(paneIdx)) else "Shell"
 			end
 			if cleaned ~= "" then
 				local display = if stripPrefixes then stripTitlePrefix(cleaned) else cleaned
-				return display, cleaned, false
+				return display, cleaned, hasCustomName
 			end
 		end
 	end
-	-- 3. Fallback to agent command / program name
+	-- 3. Fallback to agent command / program name / tab name
 	if ag and ag.command and ag.command ~= "" then
 		local cmd = cleanProgramName(ag.command)
-		return cmd, cmd, false
+		if isSplit then
+			local full = cmd .. " " .. tostring(paneIdx)
+			return full, full, hasCustomName
+		end
+		return cmd, cmd, hasCustomName
 	end
 	if prog ~= "" then
 		local low = prog:lower()
 		if low == "pwsh" or low == "powershell" or low == "bash" or low == "zsh" then
-			return "Shell", "Shell", false
+			local sh = if isSplit then ("Shell " .. tostring(paneIdx)) else "Shell"
+			return sh, sh, hasCustomName
 		end
-		return prog, prog, false
+		if isSplit then
+			local full = prog .. " " .. tostring(paneIdx)
+			return full, full, hasCustomName
+		end
+		return prog, prog, hasCustomName
 	end
-	local fallback = "Tab " .. tostring(t.position)
-	return fallback, fallback, false
+	local fallback = if isSplit
+		then ((if hasCustomName then (t.name :: string) else ("Tab " .. tostring(t.position))) .. " · " .. tostring(paneIdx))
+		else ("Tab " .. tostring(t.position))
+	return fallback, fallback, hasCustomName
 end
 
 local function isAgentProgram(name: string): boolean
@@ -654,10 +705,19 @@ local function buildSessionDetails(cx: WindowCx, curSessionId: number): {
 }
 	local bySession: { [number]: { state: ItemState, hasDone: boolean, children: { ChildTabView } } } = {}
 	local paneById: { [number]: PaneInfo } = {}
+	local panesByTab: { [number]: { number } } = {}
 	local agentByPane: { [number]: AgentBlock } = {}
 
 	for _, p in cx.session:panes() do
 		paneById[p.pane] = p
+		if p.tab and not p.floating and not p.parked then
+			local bucket = panesByTab[p.tab]
+			if not bucket then
+				bucket = {}
+				panesByTab[p.tab] = bucket
+			end
+			table.insert(bucket, p.pane)
+		end
 	end
 	local okAgents, agents = pcall(function()
 		return cx.agents:list()
@@ -670,113 +730,134 @@ local function buildSessionDetails(cx: WindowCx, curSessionId: number): {
 
 	local focusedPane = cx.session:focused()
 	local nowMs = tern.now()
-	local seenTabIds: { [number]: boolean } = {}
+	local seenPaneIds: { [number]: boolean } = {}
 	local rank: { [ItemState]: number } = { base = 0, idle = 1, working = 2, waiting = 3 }
 
 	for _, t in cx.session:tabs() do
-		seenTabIds[t.id] = true
 		local entry = bySession[t.session]
 		if not entry then
 			entry = { state = "idle", hasDone = false, children = {} }
 			bySession[t.session] = entry
 		end
 
-		local pInfo = paneById[t.pane]
-		local ag = agentByPane[t.pane]
-
-		local st: ItemState = "idle"
-		local prog = cleanProgramName(if ag and ag.command then ag.command else t.program)
-		local kind = "term"
-
-		if ag or isAgentProgram(prog) then
-			kind = "agent"
-		elseif pInfo and pInfo.kind and pInfo.kind ~= "terminal" and pInfo.kind ~= "agent" then
-			kind = "other"
+		-- Collect every tiled pane inside this tab in visual tree order
+		local paneIds: { number } = {}
+		local okLay, lay = pcall(function()
+			return cx.session:layout(t.id)
+		end)
+		if okLay and lay and lay.root then
+			collectTreePanes(lay.root, paneIds)
+		end
+		if #paneIds == 0 and panesByTab[t.id] then
+			for _, pid in panesByTab[t.id] do
+				table.insert(paneIds, pid)
+			end
+		end
+		if #paneIds == 0 then
+			table.insert(paneIds, t.pane)
 		end
 
-		if ag then
-			-- Agent state is authoritative; do NOT override idle agents with shell pInfo.running (foreground omp.exe wrapper)
-			if ag.state == "waiting_input" then
-				st = "waiting"
-			elseif ag.state == "working" then
+		local isSplit = (#paneIds > 1)
+		for paneIdx, pid in paneIds do
+			seenPaneIds[pid] = true
+			local pInfo = paneById[pid]
+			local ag = agentByPane[pid]
+
+			local st: ItemState = "idle"
+			local fallbackProg = if pInfo and pInfo.program and pInfo.program ~= "" then pInfo.program else t.program
+			local prog = cleanProgramName(if ag and ag.command then ag.command else fallbackProg)
+			local kind = "term"
+
+			if ag or isAgentProgram(prog) then
+				kind = "agent"
+			elseif pInfo and pInfo.kind and pInfo.kind ~= "terminal" and pInfo.kind ~= "agent" then
+				kind = "other"
+			end
+
+			if ag then
+				-- Agent state is authoritative; do NOT override idle agents with shell pInfo.running (foreground omp.exe wrapper)
+				if ag.state == "waiting_input" then
+					st = "waiting"
+				elseif ag.state == "working" then
+					st = "working"
+				else
+					st = "idle"
+				end
+				if pInfo and pInfo.alert then
+					st = "waiting"
+				end
+			elseif pInfo then
+				if pInfo.alert then
+					st = "waiting"
+				elseif pInfo.busy then
+					st = "working"
+				elseif pInfo.running ~= nil and not pInfo.at_prompt and kind ~= "agent" then
+					st = "working"
+				end
+			elseif pid == t.pane and t.busy then
 				st = "working"
-			else
-				st = "idle"
 			end
-			if pInfo and pInfo.alert then
-				st = "waiting"
+
+			local isFocused = (t.session == curSessionId and focusedPane ~= nil and pid == focusedPane)
+
+			-- Track state transitions per pane to surface unread Done pills and elapsed times
+			local prev = lastPaneState[pid]
+			if prev == nil then
+				lastPaneState[pid] = st
+				paneStateSince[pid] = nowMs
+			elseif prev ~= st then
+				if (prev == "working" or prev == "waiting") and st == "idle" and not isFocused then
+					unreadDonePanes[pid] = true
+				end
+				lastPaneState[pid] = st
+				paneStateSince[pid] = nowMs
 			end
-		elseif pInfo then
-			if pInfo.alert then
-				st = "waiting"
-			elseif pInfo.busy then
-				st = "working"
-			elseif pInfo.running ~= nil and not pInfo.at_prompt and kind ~= "agent" then
-				st = "working"
+			if isFocused or st == "working" or st == "waiting" then
+				unreadDonePanes[pid] = nil
 			end
-		elseif t.busy then
-			st = "working"
-		end
+			local isDone = (unreadDonePanes[pid] == true and st == "idle")
 
-		local isFocused = (t.session == curSessionId and focusedPane ~= nil and t.pane == focusedPane)
-
-		-- Track state transitions to surface unread Done pills and elapsed times
-		local prev = lastTabState[t.id]
-		if prev == nil then
-			lastTabState[t.id] = st
-			tabStateSince[t.id] = nowMs
-		elseif prev ~= st then
-			if (prev == "working" or prev == "waiting") and st == "idle" and not isFocused then
-				unreadDone[t.id] = true
+			local elapsed = ""
+			if st == "working" then
+				-- For agents, pInfo.running.ms is omp.exe's total uptime, not the current turn duration
+				local runMs = if not ag and pInfo and pInfo.running and pInfo.running.ms > 0
+					then pInfo.running.ms
+					else (nowMs - (paneStateSince[pid] or nowMs))
+				elapsed = formatElapsed(runMs)
+			elseif st == "waiting" or isDone then
+				elapsed = formatElapsed(nowMs - (paneStateSince[pid] or nowMs))
 			end
-			lastTabState[t.id] = st
-			tabStateSince[t.id] = nowMs
-		end
-		if isFocused or st == "working" or st == "waiting" then
-			unreadDone[t.id] = nil
-		end
-		local isDone = (unreadDone[t.id] == true and st == "idle")
 
-		local elapsed = ""
-		if st == "working" then
-			-- For agents, pInfo.running.ms is omp.exe's total uptime, not the current turn duration
-			local runMs = if not ag and pInfo and pInfo.running and pInfo.running.ms > 0
-				then pInfo.running.ms
-				else (nowMs - (tabStateSince[t.id] or nowMs))
-			elapsed = formatElapsed(runMs)
-		elseif st == "waiting" or isDone then
-			elapsed = formatElapsed(nowMs - (tabStateSince[t.id] or nowMs))
-		end
+			local label, fullLabel, isRenamed = resolveChildLabel(t, pInfo, ag, prog, isSplit, paneIdx)
 
-		local label, fullLabel, isRenamed = resolveChildLabel(t, pInfo, ag, prog)
+			table.insert(entry.children, {
+				tabId = t.id,
+				paneId = pid,
+				label = label,
+				fullLabel = fullLabel,
+				kind = kind,
+				state = st,
+				focused = isFocused,
+				elapsed = elapsed,
+				done = isDone,
+				isRenamed = isRenamed,
+			})
 
-		table.insert(entry.children, {
-			tabId = t.id,
-			paneId = t.pane,
-			label = label,
-			fullLabel = fullLabel,
-			kind = kind,
-			state = st,
-			focused = isFocused,
-			elapsed = elapsed,
-			done = isDone,
-			isRenamed = isRenamed,
-		})
-
-		if isDone then
-			entry.hasDone = true
-		end
-		if (rank[st] or 0) > (rank[entry.state] or 0) then
-			entry.state = st
+			if isDone then
+				entry.hasDone = true
+			end
+			if (rank[st] or 0) > (rank[entry.state] or 0) then
+				entry.state = st
+			end
 		end
 	end
 
-	-- Prune closed tabs so state tables never grow unbounded
-	for id, _ in lastTabState do
-		if not seenTabIds[id] then
-			lastTabState[id] = nil
-			tabStateSince[id] = nil
-			unreadDone[id] = nil
+	-- Prune closed panes so state tables never grow unbounded
+	for id, _ in lastPaneState do
+		if not seenPaneIds[id] then
+			lastPaneState[id] = nil
+			paneStateSince[id] = nil
+			unreadDonePanes[id] = nil
 		end
 	end
 
@@ -864,6 +945,46 @@ local function getGitBranchAsync(cx: WindowCx, cwd: string): string
 	return prevBranch
 end
 
+local function assignProjectColors(projects: { Project }): { [number]: string }
+	local used: { [string]: number } = {}
+	for _, cid in AUTO_PALETTE do
+		used[cid] = 0
+	end
+	local assigned: { [number]: string } = {}
+	-- Reserve explicit user overrides first
+	for i, p in projects do
+		if p.color and VALID_COLORS[p.color] then
+			local c = if p.color == "purple" then "violet" else p.color
+			assigned[i] = c
+			used[c] = (used[c] or 0) + 1
+		end
+	end
+	-- Assign remaining projects deterministically, picking the least-used hue from their hash slot
+	for i, p in projects do
+		if not assigned[i] then
+			local key = (if p.id and p.id ~= "" then p.id else p.name) .. "\0" .. p.cwd
+			local h = 5381
+			for bi = 1, #key do
+				h = ((h * 33) + string.byte(key, bi)) % 2147483647
+			end
+			local startIdx = (h % #AUTO_PALETTE) + 1
+			local bestColor = AUTO_PALETTE[startIdx]
+			local bestCount = used[bestColor] or 0
+			for step = 1, #AUTO_PALETTE - 1 do
+				local cand = AUTO_PALETTE[((startIdx + step - 1) % #AUTO_PALETTE) + 1]
+				local cnt = used[cand] or 0
+				if cnt < bestCount then
+					bestColor = cand
+					bestCount = cnt
+				end
+			end
+			assigned[i] = bestColor
+			used[bestColor] = bestCount + 1
+		end
+	end
+	return assigned
+end
+
 local function buildModel(cx: WindowCx)
 	local store = loadStore()
 	local sessions = cx.sessions:list()
@@ -917,6 +1038,7 @@ local function buildModel(cx: WindowCx)
 		end
 	end
 
+	local projectColors = assignProjectColors(store.projects)
 	for i, p in store.projects do
 		local host = p.host or "local"
 		local altName = host .. "/" .. p.name
@@ -956,7 +1078,7 @@ local function buildModel(cx: WindowCx)
 		end
 
 		local grp = if p.group then groupMap[p.group] else nil
-		local color = if grp then sanitizeColor(grp.color) else "slate"
+		local color = projectColors[i] or "slate"
 
 		table.insert(views, {
 			index = i,
@@ -1220,10 +1342,10 @@ local function promptConfirmCloseTab(cx: WindowCx, projIdx: number?, paneId: num
 			cx1.layout:close(paneId)
 		end)
 		if not ok then
-			cx1:toast("warn", "Could not close tab", tostring(err))
+			cx1:toast("warning", "Could not close tab", tostring(err))
 			return
 		end
-		unreadDone[tabId] = nil
+		unreadDonePanes[paneId] = nil
 		refreshSidebar(cx1, true)
 	end)
 end
@@ -1255,9 +1377,9 @@ local function jumpNextAttention(cx: WindowCx)
 		return a.tabId < b.tabId
 	end)
 	local pickIdx = 1
-	if lastAttentionTabId ~= nil then
+	if lastAttentionPaneId ~= nil then
 		for i, item in queue do
-			if item.tabId == lastAttentionTabId then
+			if item.paneId == lastAttentionPaneId then
 				pickIdx = (i % #queue) + 1
 				break
 			end
@@ -1268,9 +1390,107 @@ local function jumpNextAttention(cx: WindowCx)
 	if not proj then
 		return
 	end
-	lastAttentionTabId = target.tabId
-	unreadDone[target.tabId] = nil
+	lastAttentionPaneId = target.paneId
+	unreadDonePanes[target.paneId] = nil
 	focusProjectPane(cx, proj, target.paneId)
+end
+
+local function splitTabByDrag(cx: WindowCx, projIdx: number, draggedPaneId: number, draggedTabId: number, dir: string)
+	local store = loadStore()
+	local proj = store.projects[projIdx]
+	local projName = if proj then proj.name else "this project"
+
+	local draggedTab = findTabInfo(cx, draggedTabId)
+	if not draggedTab then
+		cx:toast("warning", "Cannot split tab", "Tab is no longer open")
+		return
+	end
+	local cur = cx.sessions:current()
+	if not cur or draggedTab.session ~= cur.id then
+		cx:toast("info", "Switch project first", "Open " .. projName .. " to split its tabs")
+		return
+	end
+
+	local targetPane: number? = nil
+	local targetTabId: number? = nil
+
+	-- 1. First look for a sibling tiled pane inside the SAME tab (supports re-splitting & swapping already-split tabs)
+	local okLay, lay = pcall(function()
+		return cx.session:layout(draggedTabId)
+	end)
+	if okLay and lay and lay.root then
+		local siblings: { number } = {}
+		local leaves: { number } = {}
+		collectTreePanes(lay.root, leaves)
+		for _, pid in leaves do
+			if pid ~= draggedPaneId then
+				table.insert(siblings, pid)
+			end
+		end
+		if #siblings > 0 then
+			local pickSibling: number? = nil
+			if lay.focus and lay.focus ~= draggedPaneId then
+				for _, pid in siblings do
+					if pid == lay.focus then
+						pickSibling = pid
+						break
+					end
+				end
+			end
+			targetPane = pickSibling or siblings[1]
+			targetTabId = draggedTabId
+		end
+	end
+
+	-- 2. Otherwise fall back to another tab in the same session (preferring the currently focused pane if it's in another tab)
+	if targetPane == nil then
+		local focusedPane = cx.session:focused()
+		if focusedPane and focusedPane ~= draggedPaneId then
+			local okTabOf, fTabId = pcall(function()
+				return cx.session:tab_of(focusedPane)
+			end)
+			if okTabOf and fTabId and fTabId ~= draggedTabId then
+				local fTab = findTabInfo(cx, fTabId)
+				if fTab and fTab.session == cur.id then
+					targetPane = focusedPane
+					targetTabId = fTabId
+				end
+			end
+		end
+	end
+	if targetPane == nil then
+		for _, t in cx.session:tabs() do
+			if t.session == cur.id and t.id ~= draggedTabId then
+				targetPane = t.pane
+				targetTabId = t.id
+				break
+			end
+		end
+	end
+
+	if targetPane == nil or targetTabId == nil then
+		cx:toast("info", "Nothing to split with", "Open another tab in " .. projName .. " first")
+		return
+	end
+
+	-- Center drop swaps within a split tab, or splits side-by-side when coming from a different tab
+	local moveDir: any = dir
+	if dir == "swap" and targetTabId ~= draggedTabId then
+		moveDir = "right"
+	end
+
+	local ok, moved = pcall(function()
+		return cx.layout:move(draggedPaneId, targetPane :: number, moveDir, { focus = true })
+	end)
+	if not ok then
+		cx:toast("warning", "Could not split tab", tostring(moved))
+		return
+	end
+	if moved == false then
+		cx:toast("info", "Could not move tab", projName)
+		return
+	end
+	refreshSidebar(cx, true)
 end
 
 local function closeProjectSession(cx: WindowCx, project: Project)
@@ -1670,6 +1890,49 @@ local function promptNewProject(cx: WindowCx, defaultGroupId: string?)
 	end)
 end
 
+local function promptRecolorProject(cx: WindowCx, projIdx: number)
+	local store = loadStore()
+	local p = store.projects[projIdx]
+	if not p then
+		return
+	end
+	local items: { any } = {
+		{
+			label = "Auto (unique color)",
+			detail = "Automatically assign a distinct hue",
+			icon = "sparkle",
+			current = (p.color == nil or p.color == ""),
+			colorId = "__auto__",
+		},
+	}
+	for _, c in COLOR_CHOICES do
+		table.insert(items, {
+			label = c.label,
+			icon = "tag",
+			current = (p.color == c.id),
+			colorId = c.id,
+		})
+	end
+	cx:pick({
+		items = items,
+		placeholder = "Color for \"" .. p.name .. "\"",
+		icon = "palette",
+		action = "set color",
+	}):next(function(choice, _err, cx1)
+		if not choice or not cx1 or type(choice.colorId) ~= "string" then
+			return
+		end
+		local fresh = loadStore()
+		local fp = fresh.projects[projIdx]
+		if not fp then
+			return
+		end
+		fp.color = if choice.colorId == "__auto__" then nil else choice.colorId
+		saveStore(fresh)
+		refreshSidebar(cx1, true)
+	end)
+end
+
 local function promptRenameProject(cx: WindowCx, projIdx: number)
 	local store = loadStore()
 	local p = store.projects[projIdx]
@@ -1864,9 +2127,28 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 		return
 	end
 
-	-- Drag-and-drop project onto group header
+	-- Drag-and-drop: project onto group header, OR nested tab onto 4-way/center split overlay
 	if ev.ev == "drop" and type(ev.value) == "string" then
 		local payload = ev.value:match("^([^\t]+)") or ""
+		local dirMap: { [string]: string } = {
+			dz_left = "left",
+			dz_right = "right",
+			dz_up = "up",
+			dz_down = "down",
+			dz_center = "swap",
+		}
+		local splitDir = dirMap[ev.key]
+		if splitDir then
+			local pIdxStr, paneStr, tabStr = string.match(payload, "^tab:(%d+):(%d+):(%d+)$")
+			local pIdx = if pIdxStr then tonumber(pIdxStr) else nil
+			local paneId = if paneStr then tonumber(paneStr) else nil
+			local tabId = if tabStr then tonumber(tabStr) else nil
+			if pIdx and paneId and tabId then
+				splitTabByDrag(evCx, pIdx, paneId, tabId, splitDir)
+			end
+			return
+		end
+
 		local idxStr = string.match(payload, "^proj:(%d+)$")
 		local projIdx = if idxStr then tonumber(idxStr) else nil
 		if projIdx then
@@ -1953,9 +2235,7 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			local tabId = tonumber(chFocusTab)
 			local store = loadStore()
 			if pIdx and paneId and store.projects[pIdx] then
-				if tabId then
-					unreadDone[tabId] = nil
-				end
+				unreadDonePanes[paneId] = nil
 				focusProjectPane(evCx, store.projects[pIdx], paneId)
 			end
 			return
@@ -2007,6 +2287,8 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 				openProject(evCx, proj, true)
 			elseif act == "move" then
 				promptMoveProjectGroup(evCx, idx)
+			elseif act == "color" then
+				promptRecolorProject(evCx, idx)
 			elseif act == "pin" then
 				togglePinProject(evCx, idx)
 			elseif act == "rename" then
@@ -2169,7 +2451,7 @@ end)
 
 schedulePoll()
 
-for _, evName in { "focus", "tab_created", "tab_closed", "command_started", "command_finished", "title" } do
+for _, evName in { "focus", "pane_created", "pane_closed", "tab_created", "tab_closed", "command_started", "command_finished", "title" } do
 	tern.on(evName :: any, function(_ev, cx)
 		refreshSidebar(cx)
 	end)
@@ -2185,7 +2467,7 @@ tern.command({
 		local model = buildModel(cx)
 		local store = loadStore()
 		if #store.projects == 0 then
-			cx:toast("warn", "No projects configured", "Use + → New project… to add one")
+			cx:toast("warning", "No projects configured", "Use + → New project… to add one")
 			return
 		end
 		local items = {}

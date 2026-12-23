@@ -24,7 +24,9 @@
 ## Features
 
 - **Organize projects in a persistent sidebar.** Collapsible custom groups, drag-and-drop sorting, pins, inline search, and a slim `40px` collapsed rail in horizontal tab mode.
-- **See live agent status without false spinners.** Authoritative agent states (`Needs you`, `Working`, unread `Done`, quiet `Idle`), elapsed turn times, async Git branch pills, and one-key attention jumps (`Alt+Shift+N`).
+- **Per-project colors and working shimmer.** 12 calibrated colors assigned automatically (or picked via right-click **`Change color…`**), with a subtle text shimmer while a project is `Working`.
+- **Drag tabs to split panes.** Drag any tab or split-pane row inside the selected project onto a translucent 4-way + center overlay to split left/right/top/bottom, re-split inside an already-split tab, or swap panes via center.
+- **See live agent status without false spinners.** Authoritative agent states (`Needs you`, `Working`, unread `Done`, quiet `Idle`) tracked per pane, elapsed turn times, async Git branch pills, and one-key attention jumps (`Alt+Shift+N`).
 - **Resize both panes smoothly.** Drag the left sidebar (`184–420px`, default `276px`) or right Files pane (`180px–50vw`, default `347px`) with GPU-composited previews and double-click reset.
 - **Highlight chat output cleanly.** Eight calibrated Markdown emphasis presets (`Tokyo Night` default, `OMP Dark`, `Ember Editorial`, `Catppuccin Mocha`, and more) scoped strictly to chat transcripts.
 - **Browse files with Material icons.** Bundles VS Code Material Icon Theme v5.41.0 (MIT) for the right-docked Files pane.
@@ -57,7 +59,7 @@ Your existing `%APPDATA%\Tern\settings.json` is backed up automatically as `sett
 
 1. **Add your projects.** Click **`+ → New project…`** in the `Projects` header to register local folders or SSH hosts.
 2. **Organize with groups.** Click **`+ → New group…`**, then drag project rows onto group headers. Toggle **`By group`** / **`Flat`** (or **`By host`** under `All`) next to the scope bar.
-3. **Manage live tabs.** Right-click any nested tab row to **Focus**, **Rename…**, **Clear custom name**, or **Close…**.
+3. **Manage live tabs and splits.** Right-click any nested tab row to **Focus**, **Rename…**, **Clear custom name**, or **Close…**. Drag a row inside the selected project onto the translucent overlay to split panes (edge zones) or swap/split side-by-side (center).
 4. **Pick your chat palette.** Press `Ctrl+Shift+P` and run **`Chat Emphasis: Choose preset…`**. If Korean bold text looks heavy on your font, run **`Toggle bold weight (600 / 700)`**.
 
 <a id="presets"></a>
@@ -87,6 +89,7 @@ Colors are calibrated against Tern's dark `ember` pane background (`#282c34`). S
 | `Ctrl+Alt+A` | New agent block |
 | `Alt+Shift+N` | Jump to next `Needs you` or unread `Done` tab |
 | `Alt+Shift+]` / `[` | Widen / narrow right Files pane (±32px) |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / zoom out / reset font & chat scale |
 | `Ctrl+Shift+P` | Command Palette (`Chat Emphasis`, sort mode, prefix strip, sidebar width) |
 
 <details>
@@ -112,7 +115,7 @@ If you want a local agent to run jobs on a registered remote Linux server and re
 
 | Included | Excluded |
 | --- | --- |
-| `settings.json` (`ember`, `pane_headers: "Always"`, `auto_acp: true`, `keep_tui: ["agy"]`) | Personal `projects.json` and `kv.json` |
+| `settings.json` (`ember`, `pane_headers: "Always"`, `auto_acp: true`, `keep_tui: ["agy"]`, `Ctrl+=`/`-`/`0` zoom) | Personal `projects.json` and `kv.json` |
 | `plugins/projects-dashboard/` (empty template) | `files.json` folder history |
 | `plugins/chat-emphasis/` (8 presets + `Off`) | `host_key_v2`, `account.lock`, `pair_offers` |
 | `plugins/material-icons/` (MIT, v5.41.0) | Logs, session transcripts, server IPs, local paths |

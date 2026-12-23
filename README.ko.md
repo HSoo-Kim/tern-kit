@@ -24,7 +24,9 @@
 ## 주요 기능
 
 - **프로젝트가 한눈에 정리되는 좌측 사이드바.** 커스텀 접이식 그룹, 드래그앤드롭 이동, 핀, 인라인 검색을 지원하며 가로 탭 모드에서 접으면 `40px` 슬림 레일로 깔끔하게 줄어듭니다.
-- **거짓 회전 없는 실시간 에이전트 상태.** `ag.state`를 그대로 반영해 대기(`Needs you`) · 작업(`Working`) · 미확인 완료(`Done`) · 유휴(`Idle`)를 구분하고, 턴 경과 시간·비동기 Git 브랜치 배지·원키 점프(`Alt+Shift+N`)를 제공합니다.
+- **프로젝트별 고유 색상과 작업 중 텍스트 그라데이션.** 12종 보정 색상을 자동 배정(우클릭 **`Change color…`**로 수동 지정 가능)하고, 작업 중인 프로젝트 이름에 은은한 그라데이션(shimmer) 효과를 표시합니다.
+- **탭 드래그로 4방향 창분할.** 선택된 프로젝트의 탭·분할 페인 행을 끌어다 놓으면 반투명 오버레이가 나타나 상·하·좌·우 분할, 이미 분할된 탭 안에서의 재분할, 중앙 스왑(다른 탭은 좌우 분할)이 가능합니다.
+- **거짓 회전 없는 실시간 에이전트 상태.** 페인 단위로 `ag.state`를 그대로 반영해 대기(`Needs you`) · 작업(`Working`) · 미확인 완료(`Done`) · 유휴(`Idle`)를 구분하고, 턴 경과 시간·비동기 Git 브랜치 배지·원키 점프(`Alt+Shift+N`)를 제공합니다.
 - **부드러운 양쪽 패널 리사이즈.** 왼쪽 사이드바(`184–420px`, 기본 `276px`)와 오른쪽 Files 창(`180px–50vw`, 기본 `347px`)을 GPU 프리뷰 라인으로 조절하고 더블클릭으로 초기화합니다.
 - **채팅 답변 가독성 강조.** 8종 마크다운 강조 프리셋(`Tokyo Night` 기본, `OMP Dark`, `Ember Editorial`, `Catppuccin Mocha` 등)을 채팅 본문에만 깔끔하게 적용합니다.
 - **Material 아이콘 파일 탐색기.** VS Code Material Icon Theme v5.41.0(MIT)을 포함합니다.
@@ -57,7 +59,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 1. **프로젝트 추가**: 좌측 `Projects` 헤더의 **`+ → New project…`**로 로컬 폴더 또는 SSH 호스트를 등록합니다.
 2. **그룹 정리**: **`+ → New group…`**으로 그룹을 만들고 프로젝트 행을 그룹 헤더로 드래그합니다. 상단 토글로 **`By group`** / **`Flat`**(`All`에서는 **`By host`**)을 전환합니다.
-3. **중첩 탭 관리**: 탭 행을 우클릭해 **Focus**, **Rename…**, **Clear custom name**, **Close…**를 바로 실행합니다.
+3. **중첩 탭·창분할 관리**: 탭 행을 우클릭해 **Focus**, **Rename…**, **Clear custom name**, **Close…**를 바로 실행합니다. 선택된 프로젝트의 탭 행을 화면 쪽으로 드래그하면 반투명 오버레이로 상·하·좌·우 분할과 중앙 스왑(다른 탭이면 좌우 분할)을 할 수 있습니다.
 4. **채팅 색 변경**: `Ctrl+Shift+P` → **`Chat Emphasis: Choose preset…`**. 한글 볼드가 두껍게 보이면 **`Toggle bold weight (600 / 700)`**으로 조절합니다.
 
 <a id="presets"></a>
@@ -87,6 +89,7 @@ Tern의 `ember` 다크 페인 배경(`#282c34`) 기준 실측 명암비입니다
 | `Ctrl+Alt+A` | 새 에이전트 블록 |
 | `Alt+Shift+N` | 다음 `Needs you` / 미확인 `Done` 탭으로 이동 |
 | `Alt+Shift+]` / `[` | 오른쪽 파일 탐색기 너비 조절 (±32px) |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | 글자·채팅창 확대 / 축소 / 초기화 |
 | `Ctrl+Shift+P` | 명령 팔레트 (`Chat Emphasis`, 정렬, 접두사 제거, 사이드바 너비) |
 
 <details>
@@ -112,7 +115,7 @@ Tern의 `ember` 다크 페인 배경(`#282c34`) 기준 실측 명암비입니다
 
 | 포함 | 제외 |
 | --- | --- |
-| `settings.json` (`ember`, `pane_headers: "Always"`, `auto_acp: true`, `keep_tui: ["agy"]`) | 개인 `projects.json`, `kv.json` |
+| `settings.json` (`ember`, `pane_headers: "Always"`, `auto_acp: true`, `keep_tui: ["agy"]`, `Ctrl+=`/`-`/`0` 확대·축소) | 개인 `projects.json`, `kv.json` |
 | `plugins/projects-dashboard/` (빈 템플릿) | `files.json` 최근 폴더 기록 |
 | `plugins/chat-emphasis/` (8종 프리셋 + `Off`) | `host_key_v2`, `account.lock`, `pair_offers` |
 | `plugins/material-icons/` (MIT, v5.41.0) | 로그, 대화 기록, 서버 IP, 로컬 경로 |

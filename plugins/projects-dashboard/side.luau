@@ -3,6 +3,7 @@
 -- Features:
 --   - Clean collapsible header (slim 40px rail in horizontal tabs mode) with Search, Active, Add (+), More (⋯)
 --   - macOS-style segmented host scope control (All | Local | custom hosts) + Host/Flat ↔ Group view toggle
+--   - Per-project calibrated colors, working text shimmer, and 4-way tab drag-to-split overlay (folder-splitter UX)
 --   - Unread Done pills, clickable Needs you / Done jump, elapsed time & async git branch badges
 --   - Nested child tab context menu (Focus, Rename, Clear custom name, Close)
 --   - Smooth GPU-composited resizing for both left sidebar & right-docked Files pane
@@ -89,7 +90,7 @@ local MAX_SB_WIDTH = 420
 local dynamicNodes: { string } = {}
 local segNodes: { string } = {}
 local projectIndexMap: { [number]: ProjectView } = {}
-local childByKey: { [string]: { projIdx: number, ch: ChildTabView } } = {}
+local childByKey: { [string]: { projIdx: number, ch: ChildTabView, draggable: boolean } } = {}
 local groupById: { [string]: GroupView } = {}
 local totalGroups = 0
 local currentViewMode = "host"
@@ -119,6 +120,11 @@ local draggingSp = false
 local spStartY = 0
 local spLastDy = 0
 local hasCustomPanelHeight = false
+
+-- Tab drag render deferral state (UI-VM local so background polls cannot destroy dragged .ho-child DOM mid-drag)
+local tabDragPressed = false
+local tabDragSeq = 0
+local pendingModel: SidebarModel? = nil
 
 local function clampFtWidth(w: number): number
 	local n = math.floor(w + 0.5)
@@ -200,14 +206,22 @@ local function openGroupMenu(ui: PaneUI, anchorKey: string, gid: string, opts: {
 	ui.menu(anchorKey, rows, opts)
 end
 
-local function renderChildRow(ui: PaneUI, parentKey: string, keyPrefix: string, projIdx: number, ci: number, ch: ChildTabView)
+local function renderChildRow(
+	ui: PaneUI,
+	parentKey: string,
+	keyPrefix: string,
+	projIdx: number,
+	ci: number,
+	ch: ChildTabView,
+	isSelectedProject: boolean
+)
 	local cKey = keyPrefix .. "ch_" .. tostring(projIdx) .. "_" .. tostring(ch.paneId) .. "_" .. tostring(ci)
 	local icKey = cKey .. "_ic"
 	local nmKey = cKey .. "_nm"
 	local elKey = cKey .. "_el"
 	local stKey = cKey .. "_st"
 
-	childByKey[cKey] = { projIdx = projIdx, ch = ch }
+	childByKey[cKey] = { projIdx = projIdx, ch = ch, draggable = isSelectedProject }
 
 	local tip = if ch.fullLabel and ch.fullLabel ~= "" then ch.fullLabel else ch.label
 	local tipParts = { tip }
@@ -228,6 +242,12 @@ local function renderChildRow(ui: PaneUI, parentKey: string, keyPrefix: string, 
 	ui.attr(cKey, "title", table.concat(tipParts, " · "))
 	ui.bind(cKey, "click")
 	ui.bind(cKey, "contextmenu")
+	if isSelectedProject then
+		ui.bind(cKey, "pointerdown")
+		ui.bind(cKey, "pointerup")
+		ui.bind(cKey, "pointercancel")
+		ui.drag(cKey, "tab:" .. tostring(projIdx) .. ":" .. tostring(ch.paneId) .. ":" .. tostring(ch.tabId), { threshold = 6, axis = "both" })
+	end
 
 	ui.el(icKey, cKey, "span")
 	if ch.kind == "agent" then
@@ -282,8 +302,18 @@ local function renderProject(
 
 	if isOpen then
 		local cardKey = keyPrefix .. "card_" .. tostring(p.index)
+		local cardCls = "ho-proj-card"
+		if p.selected then
+			cardCls = cardCls .. " ho-proj-card-sel"
+		end
+		if p.state == "working" then
+			cardCls = cardCls .. " ho-proj-card-work"
+		elseif p.state == "waiting" then
+			cardCls = cardCls .. " ho-proj-card-wait"
+		end
 		ui.el(cardKey, parentKey, "div")
-		ui.classes(cardKey, if p.selected then "ho-proj-card ho-proj-card-sel" else "ho-proj-card")
+		ui.classes(cardKey, cardCls)
+		ui.attr(cardKey, "data-color", colorAttr)
 
 		ui.el(rowKey, cardKey, "div")
 		ui.classes(rowKey, "ho-proj-row")
@@ -300,8 +330,15 @@ local function renderProject(
 		ui.attr(avKey, "data-color", colorAttr)
 		ui.text(avKey, p.avatar)
 
+		local nmCls = "ho-pname ho-pname-open"
+		if p.state == "working" then
+			nmCls = nmCls .. " ho-pname-work"
+		elseif p.state == "waiting" then
+			nmCls = nmCls .. " ho-pname-wait"
+		end
 		ui.el(nmKey, rowKey, "span")
-		ui.classes(nmKey, "ho-pname ho-pname-open")
+		ui.classes(nmKey, nmCls)
+		ui.attr(nmKey, "data-color", colorAttr)
 		ui.text(nmKey, p.name)
 
 		if p.branch and p.branch ~= "" then
@@ -351,7 +388,7 @@ local function renderProject(
 			ui.el(treeKey, cardKey, "div")
 			ui.classes(treeKey, "ho-tree")
 			for ci, ch in p.children do
-				renderChildRow(ui, treeKey, keyPrefix, p.index, ci, ch)
+				renderChildRow(ui, treeKey, keyPrefix, p.index, ci, ch, p.selected)
 			end
 		end
 	else
@@ -869,10 +906,54 @@ local function render(ui: PaneUI, model: SidebarModel)
 	ui.bind("ft_mode", "click")
 end
 
+local function flushPendingModel(ui: PaneUI)
+	if pendingModel ~= nil then
+		local pm = pendingModel
+		pendingModel = nil
+		render(ui, pm)
+	end
+end
+
+local function beginTabPress(ui: PaneUI)
+	tabDragPressed = true
+	tabDragSeq += 1
+	local seq = tabDragSeq
+	-- Safety auto-release if drag cancels via Escape without pointercancel
+	ui.after(15000, function(u)
+		if seq == tabDragSeq and tabDragPressed then
+			tabDragPressed = false
+			flushPendingModel(u)
+		end
+	end)
+end
+
+local function releaseTabPress(ui: PaneUI, delayMs: number?)
+	tabDragSeq += 1
+	local seq = tabDragSeq
+	local waitMs = delayMs or 50
+	if waitMs <= 0 then
+		tabDragPressed = false
+		flushPendingModel(ui)
+		return
+	end
+	ui.after(waitMs, function(u)
+		if seq == tabDragSeq then
+			tabDragPressed = false
+			flushPendingModel(u)
+		end
+	end)
+end
+
 return {
 	mount = function(ui: PaneUI, model: SidebarModel)
+		tabDragPressed = false
+		tabDragSeq = 0
+		pendingModel = nil
+
 		ui.el("root", "", "div")
 		ui.classes("root", "ho-root")
+		ui.bind("root", "pointerup")
+		ui.bind("root", "pointercancel")
 
 		-- Top horizontal split grabber (drag up/down to resize Projects panel, double-click to reset)
 		ui.el("sp_grip", "root", "div")
@@ -1044,10 +1125,47 @@ return {
 		ui.classes("sb_width_pill", "ho-sb-wpill")
 		ui.text("sb_width_pill", tostring(currentSbWidth) .. " px")
 
+		-- 4-way + center docking overlay shown while dragging a nested tab row (folder-splitter DockOverlayView parity)
+		ui.el("split_stage", "root", "div")
+		ui.classes("split_stage", "ho-split-stage")
+
+		ui.el("split_hint", "split_stage", "div")
+		ui.classes("split_hint", "ho-split-hint")
+		ui.text("split_hint", "Drop near an edge to split · Center to swap or split · Esc cancels")
+
+		for _, spec in {
+			{ key = "split_prev_left", cls = "ho-split-prev ho-prev-left", text = "Split left" },
+			{ key = "split_prev_right", cls = "ho-split-prev ho-prev-right", text = "Split right" },
+			{ key = "split_prev_up", cls = "ho-split-prev ho-prev-up", text = "Split top" },
+			{ key = "split_prev_down", cls = "ho-split-prev ho-prev-down", text = "Split bottom" },
+			{ key = "split_prev_center", cls = "ho-split-prev ho-prev-center", text = "Swap / Split" },
+		} do
+			ui.el(spec.key, "split_stage", "div")
+			ui.classes(spec.key, spec.cls)
+			ui.text(spec.key, spec.text)
+		end
+
+		for _, dz in {
+			{ key = "dz_left", cls = "ho-dz ho-dz-left" },
+			{ key = "dz_right", cls = "ho-dz ho-dz-right" },
+			{ key = "dz_up", cls = "ho-dz ho-dz-up" },
+			{ key = "dz_down", cls = "ho-dz ho-dz-down" },
+			{ key = "dz_center", cls = "ho-dz ho-dz-center" },
+		} do
+			ui.el(dz.key, "split_stage", "div")
+			ui.classes(dz.key, dz.cls)
+			ui.attr(dz.key, "data-drop-accept", "tab:")
+			ui.bind(dz.key, "drop")
+		end
+
 		render(ui, model)
 	end,
 
 	update = function(ui: PaneUI, model: SidebarModel)
+		if tabDragPressed then
+			pendingModel = model
+			return
+		end
 		render(ui, model)
 	end,
 
@@ -1256,6 +1374,7 @@ return {
 						"-",
 						{ id = "pin:" .. tostring(p.index), label = if p.pinned then "Unpin from top" else "Pin to top" },
 						{ id = "move:" .. tostring(p.index), label = "Move to group…" },
+						{ id = "color:" .. tostring(p.index), label = "Change color…" },
 						{ id = "rename:" .. tostring(p.index), label = "Rename…" },
 						{ id = "copy:" .. tostring(p.index), label = "Copy path" },
 					}
@@ -1274,6 +1393,37 @@ return {
 			if gId then
 				openGroupMenu(ui, ev.key, gId, { x = ev.clientX, y = ev.clientY })
 				return
+			end
+			return
+		end
+
+		-- Defer UI-VM renders locally while a draggable child tab is pressed/dragged
+		if ev.key == "root" and (ev.ev == "pointerup" or ev.ev == "pointercancel") then
+			if tabDragPressed then
+				releaseTabPress(ui, 50)
+			end
+			return
+		end
+		local chDragInfo = childByKey[ev.key]
+		if chDragInfo then
+			if ev.ev == "pointerdown" and (ev.button == nil or ev.button == "primary") then
+				if chDragInfo.draggable then
+					beginTabPress(ui)
+				end
+				return
+			elseif ev.ev == "pointerup" or ev.ev == "pointercancel" then
+				if tabDragPressed then
+					releaseTabPress(ui, 50)
+				end
+				return
+			elseif ev.ev == "click" and tabDragPressed then
+				releaseTabPress(ui, 0)
+			end
+		end
+		if ev.ev == "drop" then
+			ui.send(ev.key, "drop", ev.value or "")
+			if tabDragPressed then
+				releaseTabPress(ui, 0)
 			end
 			return
 		end

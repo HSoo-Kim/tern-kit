@@ -4,6 +4,11 @@
 	100% { opacity: 1; transform: scale(1); }
 }
 
+@keyframes ho-text-shimmer {
+	from { background-position: 100% 0; }
+	to { background-position: -100% 0; }
+}
+
 /* ============================================================================
  * Right-docked Files pane (zero left gap + resizable via --ho-ft-w)
  * ============================================================================ */
@@ -25,7 +30,7 @@ html.tabs-v:not(.ft-over) main#panel:has(> .tn-stage > nav.ft.on) {
 }
 
 /* Keep Projects dashboard visible on the left even in Horizontal tabs mode
- * (Orca/VS Code style: projects on the left, active project's tabs horizontally on top) */
+ * (VS Code/Linear style: projects on the left, active project's tabs horizontally on top) */
 html.tabs-h aside#sidebar {
 	display: flex !important;
 	flex-direction: column !important;
@@ -867,12 +872,16 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 
 .ho-gdot[data-color="blue"] { background: light-dark(#3b6fd8, #5b8def); }
 .ho-gdot[data-color="indigo"] { background: light-dark(#5e5ce6, #7c7cf0); }
-.ho-gdot[data-color="teal"] { background: light-dark(#1e8f8a, #38b2ac); }
-.ho-gdot[data-color="green"] { background: light-dark(#249c69, #3ecf8e); }
-.ho-gdot[data-color="amber"] { background: light-dark(#c97a08, #f0a53a); }
-.ho-gdot[data-color="rose"] { background: light-dark(#c94362, #e56b86); }
-.ho-gdot[data-color="purple"] { background: light-dark(#7f56d9, #a57ff5); }
-.ho-gdot[data-color="slate"] { background: light-dark(#646c79, #8b93a1); }
+.ho-gdot[data-color="violet"], .ho-gdot[data-color="purple"] { background: light-dark(#7f56d9, #a57ff5); }
+.ho-gdot[data-color="pink"] { background: light-dark(#cc4b86, #ed8ab8); }
+.ho-gdot[data-color="rose"] { background: light-dark(#c94362, #ee8395); }
+.ho-gdot[data-color="coral"] { background: light-dark(#cc5c3d, #ef9478); }
+.ho-gdot[data-color="amber"] { background: light-dark(#c97a08, #eab254); }
+.ho-gdot[data-color="lime"] { background: light-dark(#5d8c1e, #9fd164); }
+.ho-gdot[data-color="green"] { background: light-dark(#249c69, #58d19a); }
+.ho-gdot[data-color="teal"] { background: light-dark(#1e8f8a, #52ccc6); }
+.ho-gdot[data-color="sky"] { background: light-dark(#1e7eb8, #63bcef); }
+.ho-gdot[data-color="slate"] { background: light-dark(#646c79, #a5aebd); }
 
 .ho-eyebrow {
 	flex: 1;
@@ -1023,6 +1032,16 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 	box-shadow: inset 2px 0 0 var(--accent), 0 1px 3px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.24));
 }
 
+.ho-proj-card-work {
+	border-color: color-mix(in srgb, var(--hc, var(--accent)) 36%, var(--l1));
+	box-shadow: inset 2px 0 0 var(--hc, var(--accent)), 0 1px 3px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.24));
+}
+
+.ho-proj-card-wait {
+	border-color: color-mix(in srgb, var(--warn) 40%, var(--l1));
+	box-shadow: inset 2px 0 0 var(--warn), 0 1px 3px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.24));
+}
+
 .ho-proj-row {
 	display: flex;
 	align-items: center;
@@ -1080,14 +1099,68 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 	pointer-events: none;
 }
 
-.ho-av[data-color="blue"] { --hc: light-dark(#3461c4, #7da6ff); }
-.ho-av[data-color="indigo"] { --hc: light-dark(#4f4dc9, #9b9bf7); }
-.ho-av[data-color="teal"] { --hc: light-dark(#157a75, #5fd0ca); }
-.ho-av[data-color="green"] { --hc: light-dark(#1b8759, #5bdca2); }
-.ho-av[data-color="amber"] { --hc: light-dark(#b06b06, #f5b963); }
-.ho-av[data-color="rose"] { --hc: light-dark(#b53756, #ef8ea4); }
-.ho-av[data-color="purple"] { --hc: light-dark(#6c45c4, #bc9ef9); }
-.ho-av[data-color="slate"] { --hc: light-dark(#565f6d, #9ea6b5); }
+/* ---- 12 Calibrated Project Colors (auto-assigned + manual override) ---- */
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="blue"] {
+	--hc: light-dark(#3461c4, #6fa0ff);
+	--sh-lo: light-dark(#244aa3, #6fa0ff);
+	--sh-hi: light-dark(#648ef0, #d6e4ff);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="indigo"] {
+	--hc: light-dark(#4f4dc9, #9696f7);
+	--sh-lo: light-dark(#3c3ab0, #9696f7);
+	--sh-hi: light-dark(#7c7af0, #e0e0ff);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="violet"],
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="purple"] {
+	--hc: light-dark(#6c45c4, #b990f5);
+	--sh-lo: light-dark(#5834ab, #b990f5);
+	--sh-hi: light-dark(#9a75f0, #e9dbff);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="pink"] {
+	--hc: light-dark(#b83770, #ed8ab8);
+	--sh-lo: light-dark(#9e295d, #ed8ab8);
+	--sh-hi: light-dark(#df73a3, #ffd8ea);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="rose"] {
+	--hc: light-dark(#b53756, #ee8395);
+	--sh-lo: light-dark(#9c2845, #ee8395);
+	--sh-hi: light-dark(#e06c84, #ffd6de);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="coral"] {
+	--hc: light-dark(#b84d2f, #ef9478);
+	--sh-lo: light-dark(#9e3c21, #ef9478);
+	--sh-hi: light-dark(#e07c5c, #ffdbcf);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="amber"] {
+	--hc: light-dark(#a66405, #eab254);
+	--sh-lo: light-dark(#8c5303, #eab254);
+	--sh-hi: light-dark(#d99834, #ffe8bd);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="lime"] {
+	--hc: light-dark(#4e7a14, #9fd164);
+	--sh-lo: light-dark(#3e630d, #9fd164);
+	--sh-hi: light-dark(#7db336, #e3f5c8);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="green"] {
+	--hc: light-dark(#1b8759, #58d19a);
+	--sh-lo: light-dark(#126e47, #58d19a);
+	--sh-hi: light-dark(#3eb882, #cdf7e3);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="teal"] {
+	--hc: light-dark(#157a75, #52ccc6);
+	--sh-lo: light-dark(#0e635f, #52ccc6);
+	--sh-hi: light-dark(#34b2ab, #ccf5f3);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="sky"] {
+	--hc: light-dark(#146ea3, #63bcef);
+	--sh-lo: light-dark(#0f5a87, #63bcef);
+	--sh-hi: light-dark(#3e9dd6, #d1eeff);
+}
+:is(.ho-av, .ho-proj-card, .ho-pname)[data-color="slate"] {
+	--hc: light-dark(#565f6d, #a5aebd);
+	--sh-lo: light-dark(#404854, #a5aebd);
+	--sh-hi: light-dark(#7c8696, #e4e8f0);
+}
 
 .ho-av-open {
 	background: color-mix(in srgb, var(--hc) 20%, transparent);
@@ -1135,6 +1208,28 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 .ho-pname-open {
 	font-weight: 550;
 	color: var(--t1);
+}
+
+.ho-pname-work {
+	font-weight: 600;
+	color: var(--sh-lo, var(--hc, var(--t1)));
+	background-image: linear-gradient(
+		90deg,
+		var(--sh-lo, var(--hc, var(--t1))) 0%,
+		var(--sh-lo, var(--hc, var(--t1))) 34%,
+		var(--sh-hi, #ffffff) 50%,
+		var(--sh-lo, var(--hc, var(--t1))) 66%,
+		var(--sh-lo, var(--hc, var(--t1))) 100%
+	);
+	background-size: 260% 100%;
+	-webkit-background-clip: text;
+	background-clip: text;
+	animation: ho-text-shimmer 2.4s linear infinite;
+}
+
+.ho-pname-wait {
+	font-weight: 600;
+	color: var(--warn-ink);
 }
 
 .ho-pname-sleep {
@@ -1298,6 +1393,176 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 	pointer-events: none;
 }
 
+.ho-child.dragging {
+	position: relative;
+	z-index: 890;
+	opacity: 0.85;
+	background: var(--bg-4);
+	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+	pointer-events: none;
+	transform: translate(var(--drag-x, 0px), var(--drag-y, 0px));
+}
+
+/* ---- 4-way + Center Tab Split Overlay (folder-splitter DockOverlayView parity) ---- */
+.ho-split-stage {
+	display: none;
+	position: fixed;
+	top: 40px;
+	left: var(--ho-sb-w, 236px);
+	right: 0;
+	bottom: 0;
+	z-index: 880;
+	background: color-mix(in srgb, var(--bg-1, #181b21) 28%, transparent);
+	border: 1.5px solid color-mix(in srgb, var(--l2) 72%, transparent);
+	box-sizing: border-box;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+html.tabs-v .ho-split-stage {
+	left: calc(var(--vt-room, 236px) * var(--tn-zoom, 1));
+}
+
+html.tabs-h:has(aside#sidebar .ho-root-collapsed) .ho-split-stage {
+	left: 40px;
+}
+
+html:not(.ft-over):has(main#panel > .tn-stage > nav.ft.on) .ho-split-stage {
+	right: var(--ho-ft-eff);
+}
+
+.ho-root:has(.ho-child.dragging) > .ho-split-stage {
+	display: block;
+}
+
+.ho-split-hint {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--t1);
+	text-align: center;
+	text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+	pointer-events: none;
+	transition: opacity 80ms ease;
+}
+
+.ho-split-stage:has(.ho-dz.drop-over) > .ho-split-hint {
+	opacity: 0;
+}
+
+.ho-split-prev {
+	position: absolute;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 12px;
+	border: 2px solid color-mix(in srgb, var(--accent) 88%, transparent);
+	background: color-mix(in srgb, var(--accent) 16%, transparent);
+	color: #f4f6fa;
+	font-size: 14px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+	text-shadow: 0 1px 8px rgba(0, 0, 0, 0.65);
+	opacity: 0;
+	transform: scale(0.985);
+	pointer-events: none;
+	z-index: 2;
+}
+
+.ho-prev-left {
+	left: 8px;
+	top: 8px;
+	bottom: 8px;
+	width: calc(50% - 10px);
+}
+
+.ho-prev-right {
+	right: 8px;
+	top: 8px;
+	bottom: 8px;
+	width: calc(50% - 10px);
+}
+
+.ho-prev-up {
+	left: 8px;
+	right: 8px;
+	top: 8px;
+	height: calc(50% - 10px);
+}
+
+.ho-prev-down {
+	left: 8px;
+	right: 8px;
+	bottom: 8px;
+	height: calc(50% - 10px);
+}
+
+.ho-prev-center {
+	left: 16%;
+	right: 16%;
+	top: 16%;
+	bottom: 16%;
+}
+
+.ho-split-stage:has(> .ho-dz-left.drop-over) > .ho-prev-left,
+.ho-split-stage:has(> .ho-dz-right.drop-over) > .ho-prev-right,
+.ho-split-stage:has(> .ho-dz-up.drop-over) > .ho-prev-up,
+.ho-split-stage:has(> .ho-dz-down.drop-over) > .ho-prev-down,
+.ho-split-stage:has(> .ho-dz-center.drop-over) > .ho-prev-center {
+	opacity: 1;
+	transform: scale(1);
+	transition: opacity 90ms ease, transform 100ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Invisible 28% edge hit zones matching folder-splitter DockOverlayView.swift */
+.ho-dz {
+	position: absolute;
+	background: transparent;
+	z-index: 4;
+}
+
+.ho-dz-left {
+	left: 0;
+	top: 0;
+	bottom: 0;
+	width: 28%;
+}
+
+.ho-dz-right {
+	right: 0;
+	top: 0;
+	bottom: 0;
+	width: 28%;
+}
+
+.ho-dz-up {
+	left: 18%;
+	right: 18%;
+	top: 0;
+	height: 28%;
+	z-index: 5;
+}
+
+.ho-dz-down {
+	left: 18%;
+	right: 18%;
+	bottom: 0;
+	height: 28%;
+	z-index: 5;
+}
+
+.ho-dz-center {
+	left: 28%;
+	right: 28%;
+	top: 28%;
+	bottom: 28%;
+}
+
 /* ---- 4-state live indicators ---- */
 .ho-need {
 	height: 16px;
@@ -1406,6 +1671,11 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 	.ho-ring-work {
 		animation: none;
 	}
+	.ho-pname-work {
+		animation: none;
+		background-image: none;
+		color: var(--sh-lo, var(--hc, var(--t1)));
+	}
 	.ho-icbtn,
 	.ho-seg,
 	.ho-sbar,
@@ -1414,7 +1684,9 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 	.ho-child,
 	.ho-ft-grip-line,
 	.ho-sb-grip-line,
-	.ho-foot-warn-btn {
+	.ho-foot-warn-btn,
+	.ho-split-prev,
+	.ho-split-hint {
 		transition: none;
 	}
 }

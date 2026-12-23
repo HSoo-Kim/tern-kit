@@ -14,6 +14,9 @@
     ]
   },
   "keybinds": {
-    "ctrl+alt+a": "new_agent_block"
+    "ctrl+alt+a": "new_agent_block",
+    "ctrl+=": "increase_font_size",
+    "ctrl+-": "decrease_font_size",
+    "ctrl+0": "reset_font_size"
   }
 }
