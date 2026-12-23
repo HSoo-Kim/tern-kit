@@ -1,0 +1,6 @@
+# Personal / runtime files
+*.bak*
+*.log
+kv.json
+.DS_Store
+Thumbs.db

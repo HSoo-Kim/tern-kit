@@ -1,0 +1,74 @@
+html:not([data-theme='dark']) .ft-ic[data-kind='file']{
+&[data-ext='ai'],&[data-ext='ait']{background-image:url(icons/adobe-illustrator_light.svg)}
+&[data-ext='psd'],&[data-ext='psb'],&[data-ext='psdt']{background-image:url(icons/adobe-photoshop_light.svg)}
+&[data-ext='blink']{background-image:url(icons/blink_light.svg)}
+&[data-ext='pgn'],&[data-ext='fen']{background-image:url(icons/chess_light.svg)}
+&[data-ext='cr'],&[data-ext='ecr']{background-image:url(icons/crystal_light.svg)}
+&[data-ext='hcl']{background-image:url(icons/hcl_light.svg)}
+&[data-ext='huff']{background-image:url(icons/huff_light.svg)}
+&[data-ext='jinja'],&[data-ext='jinja2'],&[data-ext='j2'],&[data-ext='jinja-html']{background-image:url(icons/jinja_light.svg)}
+&[data-ext='tofu']{background-image:url(icons/opentofu_light.svg)}
+&[data-ext='tldr']{background-image:url(icons/tldraw_light.svg)}
+&[data-ext='toml'],&[data-ext='tosd']{background-image:url(icons/toml_light.svg)}
+&[data-ext='iuml'],&[data-ext='pu'],&[data-ext='puml'],&[data-ext='plantuml'],&[data-ext='wsd']{background-image:url(icons/uml_light.svg)}
+&[data-ext='verse']{background-image:url(icons/verse_light.svg)}
+&[data-ext='zeabur']{background-image:url(icons/zeabur_light.svg)}
+}
+html:not([data-theme='dark']) .ft-ic[data-kind='file']{
+&[data-name$='.drone.yml']{background-image:url(icons/drone_light.svg)}
+}
+html:not([data-theme='dark']) .ft-ic[data-kind='file']{
+&[data-name$='.openapi.yml']{background-image:url(icons/openapi_light.svg)}
+}
+html:not([data-theme='dark']) .ft-ic[data-kind='file']{
+&[data-name$='.openapi.json'],&[data-name$='.openapi.yaml']{background-image:url(icons/openapi_light.svg)}
+}
+html:not([data-theme='dark']) .ft-ic[data-kind='file']{
+&[data-name$='..wakatime-project']{background-image:url(icons/wakatime_light.svg)}
+}
+html:not([data-theme='dark']) .ft-ic[data-kind='file']{
+&[data-name='.autorc'],&[data-name='auto.config.js'],&[data-name='auto.config.ts'],&[data-name='auto-config.json'],&[data-name='auto-config.yaml'],&[data-name='auto-config.yml'],&[data-name='auto-config.ts'],&[data-name='auto-config.js']{background-image:url(icons/auto_light.svg)}
+&[data-name='bashly-settings.yaml'],&[data-name='bashly-settings.yml']{background-image:url(icons/bashly-settings_light.clone.svg)}
+&[data-name='src/bashly-strings.yaml'],&[data-name='src/bashly-strings.yml']{background-image:url(icons/bashly-strings_light.clone.svg)}
+&[data-name='browserslist'],&[data-name='.browserslistrc']{background-image:url(icons/browserlist_light.svg)}
+&[data-name='bun.lockb'],&[data-name='bunfig.toml'],&[data-name='.bun-version'],&[data-name='bun.lock']{background-image:url(icons/bun_light.svg)}
+&[data-name='circle.yml']{background-image:url(icons/circleci_light.svg)}
+&[data-name='.codeclimate.yml']{background-image:url(icons/code-climate_light.svg)}
+&[data-name='copilot-instructions.md'],&[data-name='.copilotignore']{background-image:url(icons/copilot_light.svg)}
+&[data-name='.cursorignore'],&[data-name='.cursorindexingignore'],&[data-name='.cursorrules'],&[data-name='.cursor'],&[data-name='.cursor.json'],&[data-name='.cursorrc']{background-image:url(icons/cursor_light.svg)}
+&[data-name='deno.json'],&[data-name='deno.jsonc'],&[data-name='deno.lock']{background-image:url(icons/deno_light.svg)}
+&[data-name='.drone.yml']{background-image:url(icons/drone_light.svg)}
+&[data-name='eas.json'],&[data-name='.easignore']{background-image:url(icons/expo_light.svg)}
+&[data-name='hosts']{background-image:url(icons/hosts_light.svg)}
+&[data-name='jsr.json'],&[data-name='jsr.jsonc']{background-image:url(icons/jsr_light.svg)}
+&[data-name='.nano-staged.js'],&[data-name='nano-staged.js'],&[data-name='.nano-staged.cjs'],&[data-name='nano-staged.cjs'],&[data-name='.nano-staged.mjs'],&[data-name='nano-staged.mjs'],&[data-name='.nano-staged.json'],&[data-name='nano-staged.json'],&[data-name='.nanostagedrc']{background-image:url(icons/nano-staged_light.svg)}
+&[data-name='netlify.json'],&[data-name='netlify.yml'],&[data-name='netlify.yaml'],&[data-name='netlify.toml']{background-image:url(icons/netlify_light.svg)}
+&[data-name='next.config.js'],&[data-name='next.config.mjs'],&[data-name='next.config.ts'],&[data-name='next.config.mts']{background-image:url(icons/next_light.svg)}
+&[data-name='openapi.json'],&[data-name='openapi.yml'],&[data-name='openapi.yaml']{background-image:url(icons/openapi_light.svg)}
+&[data-name='opencode.json'],&[data-name='opencode.jsonc']{background-image:url(icons/opencode_light.svg)}
+&[data-name='payload.config.js'],&[data-name='payload.config.mjs'],&[data-name='payload.config.ts'],&[data-name='payload.config.mts']{background-image:url(icons/payload_light.svg)}
+&[data-name='pnpm-lock.yaml'],&[data-name='pnpm-workspace.yaml'],&[data-name='.pnpmfile.cjs']{background-image:url(icons/pnpm_light.svg)}
+&[data-name='remix.config.js'],&[data-name='remix.config.ts']{background-image:url(icons/remix_light.svg)}
+&[data-name='.rubocop.yml'],&[data-name='.rubocop-todo.yml'],&[data-name='.rubocop_todo.yml']{background-image:url(icons/rubocop_light.svg)}
+&[data-name='sconstruct'],&[data-name='sconscript'],&[data-name='scsub']{background-image:url(icons/scons_light.svg)}
+&[data-name='.releaserc'],&[data-name='.releaserc.json'],&[data-name='.releaserc.jsonc'],&[data-name='.releaserc.json5'],&[data-name='.releaserc.yaml'],&[data-name='.releaserc.yml'],&[data-name='.releaserc.toml'],&[data-name='.releaserc.js'],&[data-name='.releaserc.mjs'],&[data-name='.releaserc.cjs'],&[data-name='.releaserc.ts'],&[data-name='.releaserc.mts'],&[data-name='.releaserc.cts'],&[data-name='.config/releaserc'],&[data-name='.config/releaserc.json'],&[data-name='.config/releaserc.jsonc'],&[data-name='.config/releaserc.json5'],&[data-name='.config/releaserc.yaml'],&[data-name='.config/releaserc.yml'],&[data-name='.config/releaserc.toml'],&[data-name='.config/releaserc.js'],&[data-name='.config/releaserc.mjs'],&[data-name='.config/releaserc.cjs'],&[data-name='.config/releaserc.ts'],&[data-name='.config/releaserc.mts'],&[data-name='.config/releaserc.cts'],&[data-name='release.config.json'],&[data-name='release.config.jsonc'],&[data-name='release.config.json5'],&[data-name='release.config.yaml'],&[data-name='release.config.yml'],&[data-name='release.config.toml'],&[data-name='release.config.js'],&[data-name='release.config.mjs'],&[data-name='release.config.cjs'],&[data-name='release.config.ts'],&[data-name='release.config.mts'],&[data-name='release.config.cts']{background-image:url(icons/semantic-release_light.svg)}
+&[data-name='.shellcheckrc'],&[data-name='shellcheckrc']{background-image:url(icons/shellcheck_light.svg)}
+&[data-name='snowpack.config.js'],&[data-name='snowpack.config.cjs'],&[data-name='snowpack.config.mjs'],&[data-name='snowpack.config.ts'],&[data-name='snowpack.config.cts'],&[data-name='snowpack.config.mts'],&[data-name='snowpack.deps.json'],&[data-name='snowpack.config.json']{background-image:url(icons/snowpack_light.svg)}
+&[data-name='stitches.config.js'],&[data-name='stitches.config.ts']{background-image:url(icons/stitches_light.svg)}
+&[data-name='.stylelintrc'],&[data-name='.stylelintrc.json'],&[data-name='.stylelintrc.jsonc'],&[data-name='.stylelintrc.json5'],&[data-name='.stylelintrc.yaml'],&[data-name='.stylelintrc.yml'],&[data-name='.stylelintrc.toml'],&[data-name='.stylelintrc.js'],&[data-name='.stylelintrc.mjs'],&[data-name='.stylelintrc.cjs'],&[data-name='.stylelintrc.ts'],&[data-name='.stylelintrc.mts'],&[data-name='.stylelintrc.cts'],&[data-name='.config/stylelintrc'],&[data-name='.config/stylelintrc.json'],&[data-name='.config/stylelintrc.jsonc'],&[data-name='.config/stylelintrc.json5'],&[data-name='.config/stylelintrc.yaml'],&[data-name='.config/stylelintrc.yml'],&[data-name='.config/stylelintrc.toml'],&[data-name='.config/stylelintrc.js'],&[data-name='.config/stylelintrc.mjs'],&[data-name='.config/stylelintrc.cjs'],&[data-name='.config/stylelintrc.ts'],&[data-name='.config/stylelintrc.mts'],&[data-name='.config/stylelintrc.cts'],&[data-name='stylelint.config.json'],&[data-name='stylelint.config.jsonc'],&[data-name='stylelint.config.json5'],&[data-name='stylelint.config.yaml'],&[data-name='stylelint.config.yml'],&[data-name='stylelint.config.toml'],&[data-name='stylelint.config.js'],&[data-name='stylelint.config.mjs'],&[data-name='stylelint.config.cjs'],&[data-name='stylelint.config.ts'],&[data-name='stylelint.config.mts'],&[data-name='stylelint.config.cts'],&[data-name='.stylelintignore'],&[data-name='.stylelintcache']{background-image:url(icons/stylelint_light.svg)}
+&[data-name='turbo.json'],&[data-name='turbo.jsonc']{background-image:url(icons/turborepo_light.svg)}
+&[data-name='vercel.json'],&[data-name='vercel.ts'],&[data-name='.vercelignore'],&[data-name='now.json'],&[data-name='.nowignore']{background-image:url(icons/vercel_light.svg)}
+&[data-name='.wakatime-project']{background-image:url(icons/wakatime_light.svg)}
+&[data-name='warp.md']{background-image:url(icons/warp_light.svg)}
+&[data-name='zeabur.json'],&[data-name='zeabur.jsonc'],&[data-name='zeabur.json5'],&[data-name='zeabur.yaml'],&[data-name='zeabur.yml'],&[data-name='zeabur.toml']{background-image:url(icons/zeabur_light.svg)}
+}
+html:not([data-theme='dark']) .ft-ic[data-kind='dir']{
+&[data-name='cursor'],&[data-name='.cursor'],&[data-name='_cursor'],&[data-name='-cursor'],&[data-name='__cursor__']{background-image:url(icons/folder-cursor_light.svg)}
+&[data-name='idea'],&[data-name='.idea'],&[data-name='_idea'],&[data-name='-idea'],&[data-name='__idea__']{background-image:url(icons/folder-intellij_light.svg)}
+&[data-name='jinja'],&[data-name='.jinja'],&[data-name='_jinja'],&[data-name='-jinja'],&[data-name='__jinja__'],&[data-name='jinja2'],&[data-name='.jinja2'],&[data-name='_jinja2'],&[data-name='-jinja2'],&[data-name='__jinja2__'],&[data-name='j2'],&[data-name='.j2'],&[data-name='_j2'],&[data-name='-j2'],&[data-name='__j2__']{background-image:url(icons/folder-jinja_light.svg)}
+}
+html:not([data-theme='dark']) .ft-ic[data-kind='dir'][data-open='true']{
+&[data-name='cursor'],&[data-name='.cursor'],&[data-name='_cursor'],&[data-name='-cursor'],&[data-name='__cursor__']{background-image:url(icons/folder-cursor-open_light.svg)}
+&[data-name='idea'],&[data-name='.idea'],&[data-name='_idea'],&[data-name='-idea'],&[data-name='__idea__']{background-image:url(icons/folder-intellij-open_light.svg)}
+&[data-name='jinja'],&[data-name='.jinja'],&[data-name='_jinja'],&[data-name='-jinja'],&[data-name='__jinja__'],&[data-name='jinja2'],&[data-name='.jinja2'],&[data-name='_jinja2'],&[data-name='-jinja2'],&[data-name='__jinja2__'],&[data-name='j2'],&[data-name='.j2'],&[data-name='_j2'],&[data-name='-j2'],&[data-name='__j2__']{background-image:url(icons/folder-jinja-open_light.svg)}
+}

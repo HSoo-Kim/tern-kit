@@ -1,0 +1,8 @@
+schema = 1
+id = "material-icons"
+name = "Material Icon Theme"
+version = "5.41.0"
+description = "Full VS Code Material Icon Theme (color file & folder icons) for Tern."
+icon = "folder"
+window = "window.luau"
+styles = ["icons-core.css"]

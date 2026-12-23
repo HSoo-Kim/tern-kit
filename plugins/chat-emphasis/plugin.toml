@@ -1,0 +1,7 @@
+schema = 1
+id = "chat-emphasis"
+name = "Chat Emphasis"
+version = "1.0.0"
+description = "Switchable color presets for bold, italic, headings, inline code, quotes, tables, and links in Tern chat panes."
+icon = "palette"
+window = "window.luau"

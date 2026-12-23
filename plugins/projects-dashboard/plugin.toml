@@ -1,0 +1,11 @@
+schema = 1
+id = "projects-dashboard"
+name = "Projects"
+version = "1.1.0"
+description = "Clean Apple/Linear-inspired workspace dashboard with resizable left sidebar & right Files pane, live tab actions, attention jump, git branch badges, and custom groups."
+icon = "folder"
+window = "window.luau"
+styles = ["side.css"]
+
+[ui.sidebar]
+entry = "side.luau"

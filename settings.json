@@ -1,0 +1,19 @@
+{
+  "theme": "Dark",
+  "theme_dark": "ember",
+  "color_adjustments": {
+    "luminance": -2,
+    "gamma": 101
+  },
+  "pane_headers": "Always",
+  "material": "Solid",
+  "agents": {
+    "auto_acp": true,
+    "keep_tui": [
+      "agy"
+    ]
+  },
+  "keybinds": {
+    "ctrl+alt+a": "new_agent_block"
+  }
+}
