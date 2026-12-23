@@ -45,11 +45,12 @@ cd tern-kit
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-기존 `%APPDATA%\Tern\settings.json`은 `settings.json.bak-날짜시간`으로 자동 백업됩니다. 이미 설정한 플러그인 레이아웃·프리셋(`kv.json`)은 `-ResetLayout`을 주지 않으면 유지됩니다.
+기존 `%APPDATA%\Tern\settings.json`은 `settings.json.bak-날짜시간`으로 자동 백업됩니다. 이미 설정한 플러그인 레이아웃·프리셋(`kv.json`)은 `-ResetLayout`을 주지 않으면 유지됩니다. 또한 [hc-remote-rule.md](hc-remote-rule.md) 블록을 `~\.omp\agent\AGENTS.md` 및 설치된 에이전트 전역 규칙(`~\.claude`, `~\.codex`, `~\.gemini`, `~\.config\opencode`)에 기본으로 안전하게 추가·갱신합니다(기존 파일 자동 백업, 중복 추가 없음).
 
 | 옵션 | 설명 |
 | --- | --- |
 | `-SkipSettings` | 기존 `settings.json`은 그대로 두고 플러그인만 설치 |
+| `-SkipHcRule` | 전역 에이전트 규칙에 `hc-remote-rule.md` 블록을 넣지 않음 |
 | `-ResetLayout` | 사이드바 너비와 `Chat Emphasis` 프리셋을 기본값으로 덮어쓰기 |
 
 ## 시작하기
@@ -101,8 +102,10 @@ Tern의 `ember` 다크 페인 배경(`#282c34`) 기준 실측 명암비입니다
 
 로컬 에이전트가 원격 서버에 작업을 시키고, `sleep` 폴링 없이 **끝나는 즉시** 완료 신호를 받아 로컬에서 이어서 처리하려면:
 
+`install.ps1`이 [hc-remote-rule.md](hc-remote-rule.md) 규칙을 전역 에이전트 규칙 파일에 기본으로 넣어 줍니다(원치 않으면 `-SkipHcRule` 사용).
+
 1. 본인 PC와 서버에 `hc`(`herdr-core`)를 설치하고 서버를 등록합니다(`hc machine ls`).
-2. 에이전트 글로벌 규칙 파일(`AGENTS.md`, `GEMINI.md` 등)에 [hc-remote-rule.md](hc-remote-rule.md) 내용을 추가합니다.
+2. 이후 에이전트가 원격 작업을 `hc run --on <host> --bg --outlive-parent ...`로 실행하고 `hc wait`로 완료를 즉시 감지합니다.
 
 <details>
 <summary><strong>포함 · 제외 항목</strong></summary>

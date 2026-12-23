@@ -45,11 +45,12 @@ cd tern-kit
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Your existing `%APPDATA%\Tern\settings.json` is backed up automatically as `settings.json.bak-<timestamp>`. Existing plugin preferences (`kv.json`) are preserved unless you pass `-ResetLayout`.
+Your existing `%APPDATA%\Tern\settings.json` is backed up automatically as `settings.json.bak-<timestamp>`. Existing plugin preferences (`kv.json`) are preserved unless you pass `-ResetLayout`. The generic [hc-remote-rule.md](hc-remote-rule.md) block is also installed idempotently (with `.bak-<timestamp>` backups) into `~\.omp\agent\AGENTS.md` and any detected agent rule directory (`~\.claude`, `~\.codex`, `~\.gemini`, `~\.config\opencode`).
 
 | Option | Effect |
 | --- | --- |
 | `-SkipSettings` | Keep your existing `settings.json` and install only the plugins |
+| `-SkipHcRule` | Do not add/update the `hc-remote-rule.md` block in global agent rules |
 | `-ResetLayout` | Reset sidebar widths and `Chat Emphasis` preset to the kit defaults |
 
 ## Get started
@@ -101,8 +102,10 @@ Add `"ctrl+shift+a": "unbind"` under `"keybinds"` in `%APPDATA%\Tern\settings.js
 
 If you want a local agent to run jobs on a registered remote Linux server and react **immediately** when they finish (without `sleep` polling):
 
+`install.ps1` adds [hc-remote-rule.md](hc-remote-rule.md) to your global agent instructions automatically (pass `-SkipHcRule` to opt out). To enable remote handoff:
+
 1. Install `hc` (`herdr-core`) on both your PC and remote server, and enroll the server (`hc machine ls`).
-2. Append [hc-remote-rule.md](hc-remote-rule.md) to your agent's global instructions (e.g., `AGENTS.md` or `GEMINI.md`).
+2. Your agent will now run long remote jobs via `hc run --on <host> --bg --outlive-parent ...` and wait on `hc wait` instead of `sleep`-polling.
 
 <details>
 <summary><strong>What's included and excluded?</strong></summary>
