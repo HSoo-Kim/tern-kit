@@ -1,20 +1,20 @@
 <div align="center">
   <a href="#install">
-    <img width="100%" src="docs/images/hero-dark.png" alt="Tern Workspace Kit: Windows Tern용 Orca 스타일 좌측 프로젝트 대시보드, Material Icons 파일 탐색기, Tokyo Night 채팅 강조 프리셋.">
+    <img width="100%" src="docs/images/hero-dark.png" alt="Tern Kit: Windows Tern용 좌측 프로젝트 대시보드, Material Icons 파일 탐색기, Tokyo Night 채팅 강조 프리셋.">
   </a>
-  <p><strong>Windows용 <a href="https://stencil.so/tern">Tern</a> Orca 스타일 워크스페이스 키트.</strong><br>좌측 접이식 프로젝트 그룹, 우측 Material Icons 파일 탐색기, 전환 가능한 채팅 마크다운 강조 프리셋, 선택형 <code>hc</code> 원격 연동 규칙을 한 번에 적용합니다.</p>
+  <p><strong>Windows용 <a href="https://stencil.so/tern">Tern</a> 워크스페이스 키트.</strong><br>좌측 접이식 프로젝트 그룹, 우측 Material Icons 파일 탐색기, 전환 가능한 채팅 마크다운 강조 프리셋, 선택형 <code>hc</code> 원격 연동 규칙을 한 번에 적용합니다.</p>
   <p>
     <a href="#install"><strong>설치</strong></a> ·
     <a href="#features"><strong>기능</strong></a> ·
     <a href="#presets"><strong>채팅 프리셋</strong></a> ·
     <a href="#remote-hc"><strong>원격 연동 (<code>hc</code>)</strong></a> ·
-    <a href="https://github.com/HSoo-Kim/tern-workspace-kit/issues">이슈 제보</a><br>
+    <a href="https://github.com/HSoo-Kim/tern-kit/issues">이슈 제보</a><br>
     <a href="README.md">English</a> · <strong>한국어</strong>
   </p>
   <p>
     <img alt="Platform Windows" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0969da?style=flat-square&amp;logo=windows">
     <img alt="For Tern" src="https://img.shields.io/badge/Tern-1.x-07837e?style=flat-square">
-    <a href="https://github.com/HSoo-Kim/tern-workspace-kit/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/HSoo-Kim/tern-workspace-kit?style=flat-square&amp;color=b8790c"></a>
+    <a href="https://github.com/HSoo-Kim/tern-kit/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/HSoo-Kim/tern-kit?style=flat-square&amp;color=b8790c"></a>
     <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-388641?style=flat-square"></a>
   </p>
 </div>
@@ -23,7 +23,7 @@
 
 ## 주요 기능
 
-- **Orca처럼 정리되는 프로젝트 사이드바.** 커스텀 접이식 그룹, 드래그앤드롭 이동, 핀, 인라인 검색을 지원하며 가로 탭 모드에서 접으면 `40px` 슬림 레일로 깔끔하게 줄어듭니다.
+- **프로젝트가 한눈에 정리되는 좌측 사이드바.** 커스텀 접이식 그룹, 드래그앤드롭 이동, 핀, 인라인 검색을 지원하며 가로 탭 모드에서 접으면 `40px` 슬림 레일로 깔끔하게 줄어듭니다.
 - **거짓 회전 없는 실시간 에이전트 상태.** `ag.state`를 그대로 반영해 대기(`Needs you`) · 작업(`Working`) · 미확인 완료(`Done`) · 유휴(`Idle`)를 구분하고, 턴 경과 시간·비동기 Git 브랜치 배지·원키 점프(`Alt+Shift+N`)를 제공합니다.
 - **부드러운 양쪽 패널 리사이즈.** 왼쪽 사이드바(`184–420px`, 기본 `276px`)와 오른쪽 Files 창(`180px–50vw`, 기본 `347px`)을 GPU 프리뷰 라인으로 조절하고 더블클릭으로 초기화합니다.
 - **채팅 답변 가독성 강조.** 8종 마크다운 강조 프리셋(`Tokyo Night` 기본, `OMP Dark`, `Ember Editorial`, `Catppuccin Mocha` 등)을 채팅 본문에만 깔끔하게 적용합니다.
@@ -40,8 +40,8 @@
 | **[Tern](https://stencil.so/tern)** | `PATH`에서 `tern` 명령 실행 가능 |
 
 ```powershell
-git clone https://github.com/HSoo-Kim/tern-workspace-kit.git
-cd tern-workspace-kit
+git clone https://github.com/HSoo-Kim/tern-kit.git
+cd tern-kit
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
@@ -119,6 +119,6 @@ Tern의 `ember` 다크 페인 배경(`#282c34`) 기준 실측 명암비입니다
 
 ## 라이선스 및 고지
 
-[MIT 라이선스](LICENSE)로 배포합니다. `plugins/material-icons/`의 아이콘 에셋은 [vscode-material-icon-theme](https://github.com/material-extensions/vscode-material-icon-theme)(MIT, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) 기반입니다. 버그나 개선 제안은 [이슈](https://github.com/HSoo-Kim/tern-workspace-kit/issues)로 남겨 주세요.
+[MIT 라이선스](LICENSE)로 배포합니다. `plugins/material-icons/`의 아이콘 에셋은 [vscode-material-icon-theme](https://github.com/material-extensions/vscode-material-icon-theme)(MIT, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) 기반입니다. 버그나 개선 제안은 [이슈](https://github.com/HSoo-Kim/tern-kit/issues)로 남겨 주세요.
 
 *위 미리보기 이미지는 샘플 프로젝트명으로 구성한 예시 화면입니다.*

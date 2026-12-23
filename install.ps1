@@ -57,5 +57,5 @@ foreach ($s in $seeds) {
 # 4. Reload plugins in running Tern daemon
 & tern plugin reload
 Write-Host ""
-Write-Host "Done! Open or restart Tern to see your Orca-style Projects dashboard, Material icons, and Tokyo Night chat emphasis." -ForegroundColor Green
+Write-Host "Done! Open or restart Tern to see your Projects dashboard, Material icons, and Tokyo Night chat emphasis." -ForegroundColor Green
 Write-Host "Tips: Ctrl+Alt+P (Open project), Alt+Shift+N (Next waiting/done agent), Ctrl+Shift+P -> 'Chat Emphasis' (switch color preset)."

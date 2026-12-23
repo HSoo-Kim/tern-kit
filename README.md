@@ -1,20 +1,20 @@
 <div align="center">
   <a href="#install">
-    <img width="100%" src="docs/images/hero-dark.png" alt="Tern Workspace Kit: Orca-style left Projects dashboard, Material Icons Files pane, and switchable Tokyo Night chat emphasis presets for Windows.">
+    <img width="100%" src="docs/images/hero-dark.png" alt="Tern Kit: left Projects dashboard, Material Icons Files pane, and switchable Tokyo Night chat emphasis presets for Windows.">
   </a>
-  <p><strong>An Orca-style workspace kit for <a href="https://stencil.so/tern">Tern</a> on Windows.</strong><br>Left collapsible project groups, right Material Icons Files pane, switchable chat Markdown emphasis presets, and an optional <code>hc</code> remote-handoff rule.</p>
+  <p><strong>A Windows workspace kit for <a href="https://stencil.so/tern">Tern</a>.</strong><br>Left collapsible project groups, right Material Icons Files pane, switchable chat Markdown emphasis presets, and an optional <code>hc</code> remote-handoff rule.</p>
   <p>
     <a href="#install"><strong>Install</strong></a> ·
     <a href="#features"><strong>Features</strong></a> ·
     <a href="#presets"><strong>Chat presets</strong></a> ·
     <a href="#remote-hc"><strong>Remote (<code>hc</code>)</strong></a> ·
-    <a href="https://github.com/HSoo-Kim/tern-workspace-kit/issues">Report an issue</a><br>
+    <a href="https://github.com/HSoo-Kim/tern-kit/issues">Report an issue</a><br>
     <strong>English</strong> · <a href="README.ko.md">한국어</a>
   </p>
   <p>
     <img alt="Platform Windows" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0969da?style=flat-square&amp;logo=windows">
     <img alt="For Tern" src="https://img.shields.io/badge/Tern-1.x-07837e?style=flat-square">
-    <a href="https://github.com/HSoo-Kim/tern-workspace-kit/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/HSoo-Kim/tern-workspace-kit?style=flat-square&amp;color=b8790c"></a>
+    <a href="https://github.com/HSoo-Kim/tern-kit/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/HSoo-Kim/tern-kit?style=flat-square&amp;color=b8790c"></a>
     <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-388641?style=flat-square"></a>
   </p>
 </div>
@@ -23,7 +23,7 @@
 
 ## Features
 
-- **Keep projects grouped like Orca.** A persistent left `Projects` sidebar with collapsible custom groups, drag-and-drop sorting, pins, inline search, and a slim `40px` collapsed rail in horizontal tab mode.
+- **Organize projects in a persistent sidebar.** Collapsible custom groups, drag-and-drop sorting, pins, inline search, and a slim `40px` collapsed rail in horizontal tab mode.
 - **See live agent status without false spinners.** Authoritative agent states (`Needs you`, `Working`, unread `Done`, quiet `Idle`), elapsed turn times, async Git branch pills, and one-key attention jumps (`Alt+Shift+N`).
 - **Resize both panes smoothly.** Drag the left sidebar (`184–420px`, default `276px`) or right Files pane (`180px–50vw`, default `347px`) with GPU-composited previews and double-click reset.
 - **Highlight chat output cleanly.** Eight calibrated Markdown emphasis presets (`Tokyo Night` default, `OMP Dark`, `Ember Editorial`, `Catppuccin Mocha`, and more) scoped strictly to chat transcripts.
@@ -40,8 +40,8 @@
 | **[Tern](https://stencil.so/tern)** | `tern` CLI available in `PATH` |
 
 ```powershell
-git clone https://github.com/HSoo-Kim/tern-workspace-kit.git
-cd tern-workspace-kit
+git clone https://github.com/HSoo-Kim/tern-kit.git
+cd tern-kit
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
@@ -119,6 +119,6 @@ If you want a local agent to run jobs on a registered remote Linux server and re
 
 ## License and notices
 
-Released under the [MIT license](LICENSE). Bundled file icon assets under `plugins/material-icons/` come from [vscode-material-icon-theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). When [reporting an issue](https://github.com/HSoo-Kim/tern-workspace-kit/issues), include your Tern version and steps to reproduce.
+Released under the [MIT license](LICENSE). Bundled file icon assets under `plugins/material-icons/` come from [vscode-material-icon-theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). When [reporting an issue](https://github.com/HSoo-Kim/tern-kit/issues), include your Tern version and steps to reproduce.
 
 *Note: preview screenshots above are illustrative renders using sample project names.*
