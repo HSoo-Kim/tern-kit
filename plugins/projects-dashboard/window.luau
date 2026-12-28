@@ -1,5 +1,5 @@
 --!strict
--- Projects Dashboard plugin for Tern (v1.3.10):
+-- Projects Dashboard plugin for Tern (v1.3.11):
 -- Apple / Linear-inspired workspace dashboard with:
 --   - Host scope segmented bar (All | Local | custom SSH hosts) with RTT & connection details
 --   - Per-project calibrated 12-color palette (auto-assigned + manual override) & working text shimmer
@@ -124,6 +124,8 @@ local STORE_CACHE_MS = 5000
 
 local mounted = false
 local userHidden = false
+local windowStarted = false
+local startupSettleUntil = tern.now() + 5000
 local remountScheduled = false
 local remountAttempts = 0
 local mountGen = 0
@@ -157,6 +159,7 @@ end
 -- paneStateSince stores Unix epoch seconds (os.time()) so elapsed times survive window close/reopen.
 local lastPaneState: { [number]: ItemState } = {}
 local paneStateSince: { [number]: number } = {}
+local lastPanePid: { [number]: number } = {}
 local unreadDonePanes: { [number]: boolean } = {}
 local paneStateDirty = false
 local lastAttentionPaneId: number? = nil
@@ -272,6 +275,9 @@ if type(rawPaneTimes) == "table" then
 			then
 				lastPaneState[pid] = st
 				paneStateSince[pid] = ts
+				if type(v.p) == "number" and v.p > 0 then
+					lastPanePid[pid] = v.p
+				end
 				if v.d == true and st == "idle" then
 					unreadDonePanes[pid] = true
 				end
@@ -281,13 +287,17 @@ if type(rawPaneTimes) == "table" then
 end
 
 local function savePaneStateTimes()
-	local out: { [string]: { s: string, t: number, d: boolean? } } = {}
+	local out: { [string]: { s: string, t: number, d: boolean?, p: number? } } = {}
 	for pid, st in lastPaneState do
 		local ts = paneStateSince[pid]
 		if type(ts) == "number" and ts > 0 then
-			local rec: { s: string, t: number, d: boolean? } = { s = st, t = ts }
+			local rec: { s: string, t: number, d: boolean?, p: number? } = { s = st, t = ts }
 			if unreadDonePanes[pid] == true and st == "idle" then
 				rec.d = true
+			end
+			local osPid = lastPanePid[pid]
+			if type(osPid) == "number" and osPid > 0 then
+				rec.p = osPid
 			end
 			out[tostring(pid)] = rec
 		end
@@ -936,7 +946,8 @@ local function buildSessionDetails(
 	allPanes: { PaneInfo },
 	allAgents: { AgentBlock },
 	allTabs: { TabInfo },
-	focusedPane: number?
+	focusedPane: number?,
+	okAgents: boolean
 ): (
 	{ [number]: { state: ItemState, hasDone: boolean, children: { ChildTabView } } },
 	{ [number]: PaneInfo },
@@ -963,6 +974,7 @@ local function buildSessionDetails(
 	end
 
 	local nowSec = os.time()
+	local isSettling = (tern.now() < startupSettleUntil)
 	local seenPaneIds: { [number]: boolean } = {}
 	local rank: { [ItemState]: number } = { base = 0, idle = 1, working = 2, waiting = 3 }
 
@@ -1040,30 +1052,57 @@ local function buildSessionDetails(
 			-- Track state transitions per pane (persisted via os.time() so timers survive window close/reopen)
 			local prev = lastPaneState[pid]
 			local prevDone = (unreadDonePanes[pid] == true)
-			if prev == nil then
-				lastPaneState[pid] = st
-				paneStateSince[pid] = nowSec
-				paneStateDirty = true
-			elseif prev ~= st then
-				if (prev == "working" or prev == "waiting") and st == "idle" and not isFocused then
-					unreadDonePanes[pid] = true
+			local curPid: number? = if ag and type((ag :: any).pid) == "number" and (ag :: any).pid > 0
+				then (ag :: any).pid
+				else nil
+			if not okAgents then
+				-- Transient cx.agents:list() failure: never overwrite persisted state/timestamps or emit false Done
+				if (prev == "working" or prev == "waiting") and st == "idle" then
+					st = prev
 				end
-				lastPaneState[pid] = st
-				paneStateSince[pid] = nowSec
-				paneStateDirty = true
+			elseif prev == nil then
+				if not isSettling or st ~= "idle" then
+					lastPaneState[pid] = st
+					paneStateSince[pid] = nowSec
+					if curPid then
+						lastPanePid[pid] = curPid
+					end
+					paneStateDirty = true
+				end
+			elseif prev ~= st then
+				if isSettling and (prev == "working" or prev == "waiting") and st == "idle" then
+					-- Hold restored active state while agent list hydrates right after daemon attach
+					st = prev
+				else
+					if (prev == "working" or prev == "waiting") and st == "idle" and not isFocused then
+						unreadDonePanes[pid] = true
+					end
+					lastPaneState[pid] = st
+					paneStateSince[pid] = nowSec
+					lastPanePid[pid] = curPid
+					paneStateDirty = true
+				end
 			else
-				-- Guard against pane ID reuse after daemon/PC reboot: discard timestamp older than process uptime
+				-- Guard against pane ID reuse after daemon/PC reboot via OS child PID (not pInfo.running.ms, which resets on window reattach)
 				local savedSec = paneStateSince[pid]
 				local ageSec = if savedSec then (nowSec - savedSec) else -1
+				local savedPid = lastPanePid[pid]
 				if savedSec == nil or ageSec < 0 or ageSec > MAX_PANE_TIME_AGE_SEC then
 					paneStateSince[pid] = nowSec
+					if curPid then
+						lastPanePid[pid] = curPid
+					end
 					paneStateDirty = true
-				elseif pInfo and pInfo.running and pInfo.running.ms > 0 and (ageSec * 1000) > (pInfo.running.ms + 5000) then
+				elseif savedPid ~= nil and curPid ~= nil and savedPid ~= curPid then
 					paneStateSince[pid] = nowSec
+					lastPanePid[pid] = curPid
+					paneStateDirty = true
+				elseif savedPid == nil and curPid ~= nil then
+					lastPanePid[pid] = curPid
 					paneStateDirty = true
 				end
 			end
-			if isFocused or st == "working" or st == "waiting" then
+			if isFocused or (okAgents and (st == "working" or st == "waiting")) then
 				unreadDonePanes[pid] = nil
 			end
 			if prevDone ~= (unreadDonePanes[pid] == true) then
@@ -1072,14 +1111,15 @@ local function buildSessionDetails(
 			local isDone = (unreadDonePanes[pid] == true and st == "idle")
 
 			local elapsed = ""
+			local sinceMs = math.max(0, (nowSec - (paneStateSince[pid] or nowSec)) * 1000)
 			if st == "working" then
-				-- For agents, pInfo.running.ms is omp.exe's total uptime, not the current turn duration
+				-- For agents, pInfo.running.ms is omp.exe uptime (and resets on window reattach); for plain shells take max to survive reattach
 				local runMs = if not ag and pInfo and pInfo.running and pInfo.running.ms > 0
-					then pInfo.running.ms
-					else math.max(0, (nowSec - (paneStateSince[pid] or nowSec)) * 1000)
+					then math.max(pInfo.running.ms, sinceMs)
+					else sinceMs
 				elapsed = formatElapsed(runMs)
 			elseif st == "waiting" or isDone then
-				elapsed = formatElapsed(math.max(0, (nowSec - (paneStateSince[pid] or nowSec)) * 1000))
+				elapsed = formatElapsed(sinceMs)
 			end
 
 			local label, fullLabel, isRenamed = resolveChildLabel(t, pInfo, ag, prog, isSplit, paneIdx)
@@ -1107,13 +1147,16 @@ local function buildSessionDetails(
 		end
 	end
 
-	-- Prune closed panes so state tables never grow unbounded
-	for id, _ in lastPaneState do
-		if not seenPaneIds[id] then
-			lastPaneState[id] = nil
-			paneStateSince[id] = nil
-			unreadDonePanes[id] = nil
-			paneStateDirty = true
+	-- Prune closed panes only after startup settles with a complete snapshot
+	if okAgents and not isSettling and #allTabs > 0 and #allPanes > 0 then
+		for id, _ in lastPaneState do
+			if not seenPaneIds[id] then
+				lastPaneState[id] = nil
+				paneStateSince[id] = nil
+				lastPanePid[id] = nil
+				unreadDonePanes[id] = nil
+				paneStateDirty = true
+			end
 		end
 	end
 
@@ -1272,7 +1315,7 @@ local function buildModel(cx: WindowCx)
 		allAgents = agList
 	end
 
-	local details, paneById, agentByPane = buildSessionDetails(cx, curId, allPanes, allAgents, allTabs, focusedPane)
+	local details, paneById, agentByPane = buildSessionDetails(cx, curId, allPanes, allAgents, allTabs, focusedPane, okAgents and type(agList) == "table")
 	local hosts = collectHosts(store, cx, allHosts)
 
 	-- Validate scope still exists
@@ -3374,12 +3417,25 @@ mountSidebar = function(cx: WindowCx)
 end
 
 tern.on("window_start", function(cx)
+	windowStarted = true
+	startupSettleUntil = tern.now() + 2500
 	mountSidebar(cx)
+	tern.timer(2700, function(freshCx)
+		if freshCx and mounted then
+			pcall(refreshSidebar, freshCx, false)
+		end
+	end)
 end)
 
 tern.timer(80, function(cx)
 	if cx and not mounted and not userHidden then
 		mountSidebar(cx)
+	end
+end)
+
+tern.timer(5200, function(freshCx)
+	if freshCx and mounted and not windowStarted then
+		pcall(refreshSidebar, freshCx, false)
 	end
 end)
 
