@@ -24,14 +24,14 @@ nav#tabbar > .tb-in > .tb-tools > button.tn-files-t {
 	order: 99;
 }
 
-html.tabs-v:not(.ft-over) main#panel:has(> .tn-stage > nav.ft.on) {
+html.tabs-v:not(.ft-over):has(aside#sidebar .ho-root) main#panel:has(> .tn-stage > nav.ft.on) {
 	left: calc(var(--vt-room, 236px) * var(--tn-zoom, 1)) !important;
 	padding-left: 0 !important;
 }
 
-/* Keep Projects dashboard visible on the left even in Horizontal tabs mode
- * (VS Code/Linear style: projects on the left, active project's tabs horizontally on top) */
-html.tabs-h aside#sidebar {
+/* Keep Projects dashboard visible on the left even in Horizontal tabs mode,
+ * scoped to :has(.ho-root) so disabling/unmounting the dashboard or web tabs restore native UI cleanly. */
+html.tabs-h:has(aside#sidebar .ho-root) aside#sidebar {
 	display: flex !important;
 	flex-direction: column !important;
 	position: absolute !important;
@@ -51,7 +51,7 @@ html.tabs-h aside#sidebar {
 }
 
 /* Slim 40px rail when Projects dashboard is collapsed in horizontal tabs mode */
-html.tabs-h aside#sidebar:has(.ho-root-collapsed) {
+html.tabs-h:has(aside#sidebar .ho-root-collapsed) aside#sidebar {
 	width: 40px !important;
 	padding: 6px 4px !important;
 	align-items: center !important;
@@ -93,6 +93,114 @@ html.tabs-h aside#sidebar:has(.ho-root-collapsed) .ho-sb-grip {
 	display: none !important;
 }
 
+html.tabs-h:has(aside#sidebar .ho-root) aside#sidebar > nav.tn-vt,
+html.tabs-h:has(aside#sidebar .ho-root) aside#sidebar > div.tn-vt-ghosts,
+html.tabs-h:has(aside#sidebar .ho-root) aside#sidebar > div.tn-vt-find,
+html.tabs-h:has(aside#sidebar .ho-root) aside#sidebar > div.tn-vt-grip {
+	display: none !important;
+}
+
+html.tabs-h:has(aside#sidebar .ho-root) aside#sidebar > .plugin-mount:not(:has(.ho-root-collapsed)) {
+	display: flex !important;
+	flex-direction: column !important;
+	flex: 1 1 auto !important;
+	height: 100% !important;
+	min-height: 0 !important;
+}
+
+html.tabs-h:has(aside#sidebar .ho-root) aside#sidebar > .plugin-mount .ho-root {
+	border-top: 0 !important;
+}
+
+html.tabs-h:has(aside#sidebar .ho-root) aside#sidebar > .plugin-mount .ho-sp-grip {
+	display: none !important;
+}
+
+html.tabs-h:has(aside#sidebar .ho-root) nav#tabbar {
+	left: var(--ho-sb-w, 236px) !important;
+	width: calc(100% - var(--ho-sb-w, 236px)) !important;
+}
+
+/* Replace native tabs & session chip in tabs-h mode ONLY while .ho-tbar is mounted and visible,
+ * so toggle-sidebar / unmount / web tabs always keep Tern's native tabbar intact.
+ * When dragging a native pane header (html.tn-dragging), reveal native button.tb-add across the top bar so
+ * dropping anywhere there (including the empty space right of +) detaches the pane into a new standalone tab. */
+html.tabs-h:has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar > .tb-in > .tb-lead > button#tn-session-tab,
+html.tabs-h:has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar > .tb-in > .tb-lead > div.tb-fv,
+html.tabs-h:has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar > .tb-in > .tb-tabs,
+html.tabs-h:not(.tn-dragging):has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar > .tb-in > button.tb-add {
+	display: none !important;
+}
+
+html.tabs-h.tn-dragging:has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar {
+	z-index: 925 !important;
+}
+
+html.tabs-h.tn-dragging .ho-tbar,
+html.tabs-h.tn-dragging .ho-tbar * {
+	pointer-events: none !important;
+}
+
+html.tabs-h.tn-dragging .ho-tbar {
+	opacity: 0.2 !important;
+}
+
+html.tabs-h.tn-dragging:has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar > .tb-in > button.tb-add {
+	display: flex !important;
+	position: fixed !important;
+	top: 5px !important;
+	left: calc(var(--ho-sb-w, 236px) + 48px) !important;
+	right: 350px !important;
+	width: auto !important;
+	height: 30px !important;
+	margin: 0 !important;
+	padding: 0 12px !important;
+	align-items: center !important;
+	justify-content: center !important;
+	gap: 6px !important;
+	border-radius: 7px !important;
+	border: 1.5px dashed color-mix(in srgb, var(--accent) 58%, var(--l2)) !important;
+	background: color-mix(in srgb, var(--bg-2, #21252b) 90%, transparent) !important;
+	color: var(--t1) !important;
+	opacity: 1 !important;
+	pointer-events: auto !important;
+	z-index: 930 !important;
+	box-sizing: border-box !important;
+	transition: border-color 90ms ease, background 90ms ease !important;
+}
+
+html.tabs-h.tn-dragging:has(aside#sidebar .ho-root-collapsed):has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar > .tb-in > button.tb-add {
+	left: 88px !important;
+}
+
+html.tabs-h.tn-dragging:has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar > .tb-in > button.tb-add > span.lbl {
+	display: inline !important;
+	font-size: 12px !important;
+	font-weight: 500 !important;
+	color: var(--t1) !important;
+}
+
+html.tabs-h.tn-dragging:has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar > .tb-in > button.tb-add.drop {
+	border-style: solid !important;
+	border-color: var(--accent) !important;
+	background: color-mix(in srgb, var(--accent) 22%, var(--bg-2, #21252b)) !important;
+}
+
+html.tabs-h:has(aside#sidebar .ho-tbar:not(.ho-hidden)) nav#tabbar > .tb-in > .tb-tools {
+	margin-left: auto !important;
+}
+
+html.tabs-h:has(aside#sidebar .ho-root) main#panel {
+	left: var(--ho-sb-w, 236px) !important;
+	padding-left: 0 !important;
+}
+
+html.tabs-h:not(.ft-over):has(aside#sidebar .ho-root) main#panel:has(> .tn-stage > nav.ft.on) {
+	left: var(--ho-sb-w, 236px) !important;
+	padding-left: 0 !important;
+}
+
+/* Collapsed rail overrides MUST follow expanded rules so equal specificity wins */
 html.tabs-h:has(aside#sidebar .ho-root-collapsed) nav#tabbar {
 	left: 40px !important;
 	width: calc(100% - 40px) !important;
@@ -103,70 +211,32 @@ html.tabs-h:not(.ft-over):has(aside#sidebar .ho-root-collapsed) main#panel:has(>
 	left: 40px !important;
 }
 
-html.tabs-h aside#sidebar > nav.tn-vt,
-html.tabs-h aside#sidebar > div.tn-vt-ghosts,
-html.tabs-h aside#sidebar > div.tn-vt-find,
-html.tabs-h aside#sidebar > div.tn-vt-grip {
-	display: none !important;
-}
-
-html.tabs-h aside#sidebar > .plugin-mount:not(:has(.ho-root-collapsed)) {
-	display: flex !important;
-	flex-direction: column !important;
-	flex: 1 1 auto !important;
-	height: 100% !important;
-	min-height: 0 !important;
-}
-
-html.tabs-h aside#sidebar > .plugin-mount .ho-root {
-	border-top: 0 !important;
-}
-
-html.tabs-h aside#sidebar > .plugin-mount .ho-sp-grip {
-	display: none !important;
-}
-
-html.tabs-h nav#tabbar {
-	left: var(--ho-sb-w, 236px) !important;
-	width: calc(100% - var(--ho-sb-w, 236px)) !important;
-}
-
-html.tabs-h main#panel {
-	left: var(--ho-sb-w, 236px) !important;
-	padding-left: 0 !important;
-}
-
-html.tabs-h:not(.ft-over) main#panel:has(> .tn-stage > nav.ft.on) {
-	left: var(--ho-sb-w, 236px) !important;
-	padding-left: 0 !important;
-}
-
-html:not(.ft-over) main#panel:has(> .tn-stage > nav.ft.on) > .tn-stage {
+html:has(aside#sidebar .ho-root) main#panel:has(> .tn-stage > nav.ft.on) > .tn-stage {
 	left: 0 !important;
 	margin-left: 0 !important;
 	right: var(--ho-ft-eff) !important;
 	margin-right: 0 !important;
 }
 
-html.ft-over main#panel:has(> .tn-stage > nav.ft.on) > .tn-stage {
+html.ft-over:has(aside#sidebar .ho-root) main#panel:has(> .tn-stage > nav.ft.on) > .tn-stage {
 	left: 0 !important;
 	right: 0 !important;
 }
 
-main#panel > .tn-stage > nav.ft.on {
+html:has(aside#sidebar .ho-root) main#panel > .tn-stage > nav.ft.on {
 	right: auto !important;
 	left: 100% !important;
 	width: var(--ho-ft-eff) !important;
 	box-shadow: inset 1px 0 0 var(--l2);
 }
 
-html.ft-over main#panel > .tn-stage > nav.ft.on {
+html.ft-over:has(aside#sidebar .ho-root) main#panel > .tn-stage > nav.ft.on {
 	left: auto !important;
 	right: 0 !important;
 }
 
-/* Hide Tern's left-docked resize grip whose drag direction is inverted on the right edge */
-main#panel > .tn-stage > nav.ft.on > .ft-grip {
+/* Hide Tern's left-docked resize grip whose drag direction is inverted on the right edge (only when dashboard is mounted) */
+html:has(aside#sidebar .ho-root) main#panel > .tn-stage > nav.ft.on > .ft-grip {
 	display: none !important;
 }
 
@@ -448,7 +518,7 @@ html.tabs-v .ho-sb-grip {
 	flex: none;
 }
 
-aside#sidebar > nav.tn-vt {
+:where(html.tabs-v:has(aside#sidebar .ho-root)) aside#sidebar > nav.tn-vt {
 	flex: 0 1 auto !important;
 	max-height: 48%;
 }
@@ -999,11 +1069,31 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 }
 
 /* ---- Project Group List ---- */
+.ho-sbar-bdg {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex-shrink: 0;
+}
+
+.ho-ttab-icw {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	pointer-events: none;
+}
+
 .ho-group {
 	display: flex;
 	flex-direction: column;
 	gap: 1.5px;
 	padding-left: 2px;
+}
+
+.ho-pslot {
+	display: flex;
+	flex-direction: column;
 }
 
 .ho-group-empty {
@@ -1040,6 +1130,48 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 .ho-proj-card-wait {
 	border-color: color-mix(in srgb, var(--warn) 40%, var(--l1));
 	box-shadow: inset 2px 0 0 var(--warn), 0 1px 3px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.24));
+}
+
+.ho-proj-card-fold {
+	padding: 2px 3px;
+}
+
+.ho-pfold {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 14px;
+	height: 20px;
+	margin: 0 -4px 0 -2px;
+	border-radius: 4px;
+	color: var(--t3);
+	flex-shrink: 0;
+	cursor: pointer;
+	transition: background 100ms ease, color 100ms ease;
+}
+
+.ho-pfold > svg {
+	width: 11px;
+	height: 11px;
+	pointer-events: none;
+}
+
+.ho-pfold:hover {
+	background: var(--fill-2);
+	color: var(--t1);
+}
+
+.ho-pcount {
+	font-size: 10px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	line-height: 15px;
+	color: var(--t3);
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--fill-2);
+	flex-shrink: 0;
+	pointer-events: none;
 }
 
 .ho-proj-row {
@@ -1403,6 +1535,323 @@ aside#sidebar > .plugin-mount:has(.ho-root-collapsed) {
 	transform: translate(var(--drag-x, 0px), var(--drag-y, 0px));
 }
 
+/* ---- Custom Orca-style Horizontal Top Tab Strip (tabs-h mode) ---- */
+.ho-tbar {
+	display: none;
+	position: fixed;
+	top: 0;
+	left: calc(var(--ho-sb-w, 236px) + 48px);
+	right: 350px;
+	height: 40px;
+	align-items: center;
+	gap: 6px;
+	z-index: 70;
+	pointer-events: none;
+	overflow: visible;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.ho-tbar:has(:is(.ho-child, .ho-ttab).dragging) {
+	z-index: 910;
+}
+
+.ho-tbar-drop {
+	display: flex;
+	visibility: hidden;
+	flex: 1 0 108px;
+	max-width: 240px;
+	height: 26px;
+	margin-left: 2px;
+	padding: 0 10px;
+	border-radius: 7px;
+	border: 1.5px dashed transparent;
+	background: transparent;
+	align-items: center;
+	justify-content: center;
+	font-size: 11px;
+	font-weight: 500;
+	color: transparent;
+	white-space: nowrap;
+	pointer-events: none;
+	z-index: 2;
+	box-sizing: border-box;
+	transition: border-color 90ms ease, background 90ms ease, color 90ms ease;
+}
+
+/* Reserve detach slot ONLY when at least one split tab/pane exists (never steals width from single-tab bars) */
+.ho-root:not(:has(.ho-is-split)) .ho-tbar-drop {
+	display: none;
+}
+
+/* Show detach zone in its pre-reserved slot to the right of "+" only when dragging a split pane/tab
+ * (visibility keeps tab strip width stable so starting a drag never shifts tabs under the pointer) */
+.ho-root:has(.ho-is-split.dragging) .ho-tbar-drop {
+	visibility: visible;
+	pointer-events: auto;
+	border-color: color-mix(in srgb, var(--l2) 75%, transparent);
+	color: var(--t3);
+}
+
+.ho-root:has(.ho-is-split.dragging) .ho-tbar-drop.drop-over {
+	border-color: color-mix(in srgb, var(--accent) 88%, transparent);
+	background: color-mix(in srgb, var(--accent) 12%, transparent);
+	color: var(--t1);
+}
+
+html.tabs-h .ho-tbar:not(.ho-hidden) {
+	display: flex;
+}
+
+html.tabs-h:has(aside#sidebar .ho-root-collapsed) .ho-tbar {
+	left: 88px;
+}
+
+.ho-tsess {
+	pointer-events: auto;
+	position: relative;
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 26px;
+	padding: 0 8px;
+	border-radius: 6px;
+	color: var(--t1);
+	font-size: 12.5px;
+	font-weight: 500;
+	flex-shrink: 0;
+	max-width: 180px;
+	cursor: pointer;
+	transition: background 100ms ease;
+}
+
+.ho-tsess:hover {
+	background: var(--fill-1);
+}
+
+.ho-tsess-dot {
+	--hc: #8b93a1;
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	background: var(--hc);
+	flex-shrink: 0;
+	pointer-events: none;
+}
+
+.ho-tsess-dot[data-color="blue"] { --hc: light-dark(#3461c4, #6fa0ff); }
+.ho-tsess-dot[data-color="indigo"] { --hc: light-dark(#4f4dc9, #9696f7); }
+.ho-tsess-dot[data-color="violet"],
+.ho-tsess-dot[data-color="purple"] { --hc: light-dark(#6c45c4, #b990f5); }
+.ho-tsess-dot[data-color="pink"] { --hc: light-dark(#b83770, #ed8ab8); }
+.ho-tsess-dot[data-color="rose"] { --hc: light-dark(#b53756, #ee8395); }
+.ho-tsess-dot[data-color="coral"] { --hc: light-dark(#b84d2f, #ef9478); }
+.ho-tsess-dot[data-color="amber"] { --hc: light-dark(#a66405, #eab254); }
+.ho-tsess-dot[data-color="lime"] { --hc: light-dark(#4e7a14, #9fd164); }
+.ho-tsess-dot[data-color="green"] { --hc: light-dark(#1b8759, #58d19a); }
+.ho-tsess-dot[data-color="teal"] { --hc: light-dark(#157a75, #52ccc6); }
+.ho-tsess-dot[data-color="sky"] { --hc: light-dark(#146ea3, #63bcef); }
+.ho-tsess-dot[data-color="slate"] { --hc: light-dark(#565f6d, #a5aebd); }
+
+.ho-tsess-nm {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.ho-tbar-sep {
+	width: 1px;
+	height: 14px;
+	background: var(--l2);
+	flex-shrink: 0;
+	margin: 0 2px;
+}
+
+.ho-ttabs {
+	position: relative;
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+
+.ho-ttabs::-webkit-scrollbar {
+	display: none;
+}
+
+.ho-ttab {
+	pointer-events: auto;
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 26px;
+	padding: 0 6px 0 8px;
+	border-radius: 7px;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--t2);
+	font-size: 12.5px;
+	font-weight: 400;
+	flex: 0 1 auto;
+	min-width: 72px;
+	max-width: 224px;
+	cursor: pointer;
+	transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+
+.ho-ttab:hover {
+	background: var(--fill-1);
+	color: var(--t1);
+}
+
+.ho-ttab-on {
+	background: light-dark(#ffffff, var(--bg-4));
+	border-color: var(--l2);
+	color: var(--t1);
+	font-weight: 500;
+	box-shadow: 0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.28));
+}
+
+/* Keep dragged top tab dimmed in place (no transform/overflow swap) so scrolled tab strips never shift */
+.ho-ttab.dragging {
+	opacity: 0.48;
+	border-style: dashed;
+	border-color: color-mix(in srgb, var(--accent) 78%, transparent);
+	background: color-mix(in srgb, var(--accent) 8%, transparent);
+	pointer-events: none;
+}
+
+.ho-ttab.drop-over {
+	box-shadow: inset 2.5px 0 0 var(--accent);
+	background: color-mix(in srgb, var(--accent) 12%, var(--fill-2));
+}
+
+.ho-ttab-ic {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 13px;
+	height: 13px;
+	color: var(--t3);
+	flex-shrink: 0;
+	pointer-events: none;
+}
+
+.ho-ttab-ic > svg {
+	width: 12px;
+	height: 12px;
+}
+
+.ho-ttab-dot-wait {
+	width: 6.5px;
+	height: 6.5px;
+	border-radius: 999px;
+	background: var(--warn);
+	flex-shrink: 0;
+	pointer-events: none;
+}
+
+.ho-ttab-dot-done {
+	width: 6.5px;
+	height: 6.5px;
+	border-radius: 999px;
+	background: var(--ok);
+	flex-shrink: 0;
+	pointer-events: none;
+}
+
+.ho-ttab-nm {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.ho-ttab-cnt {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 15px;
+	height: 15px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: var(--fill-2);
+	color: var(--t3);
+	font-size: 9.5px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	flex-shrink: 0;
+	pointer-events: none;
+}
+
+.ho-ttab-x {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	color: var(--t3);
+	opacity: 0;
+	flex-shrink: 0;
+	cursor: pointer;
+	transition: opacity 90ms ease, background 90ms ease, color 90ms ease;
+}
+
+.ho-ttab-x > svg {
+	width: 11px;
+	height: 11px;
+	pointer-events: none;
+}
+
+.ho-ttab-on > .ho-ttab-x,
+.ho-ttab:hover > .ho-ttab-x {
+	opacity: 0.72;
+}
+
+.ho-ttab-x:hover {
+	opacity: 1 !important;
+	background: var(--fill-2);
+	color: var(--t1);
+}
+
+.ho-tadd {
+	pointer-events: auto;
+	position: relative;
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	border-radius: 6px;
+	color: var(--t3);
+	flex-shrink: 0;
+	cursor: pointer;
+	transition: background 100ms ease, color 100ms ease;
+}
+
+.ho-tadd:hover {
+	background: var(--fill-1);
+	color: var(--t1);
+}
+
+.ho-tadd > svg {
+	width: 14px;
+	height: 14px;
+	pointer-events: none;
+}
+
 /* ---- 4-way + Center Tab Split Overlay (folder-splitter DockOverlayView parity) ---- */
 .ho-split-stage {
 	display: none;
@@ -1431,7 +1880,7 @@ html:not(.ft-over):has(main#panel > .tn-stage > nav.ft.on) .ho-split-stage {
 	right: var(--ho-ft-eff);
 }
 
-.ho-root:has(.ho-child.dragging) > .ho-split-stage {
+.ho-root:has(:is(.ho-child, .ho-ttab).dragging) > .ho-split-stage {
 	display: block;
 }
 

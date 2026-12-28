@@ -1,5 +1,5 @@
 --!strict
--- Projects Dashboard plugin for Tern (v1.2.1):
+-- Projects Dashboard plugin for Tern (v1.3.9):
 -- Apple / Linear-inspired workspace dashboard with:
 --   - Host scope segmented bar (All | Local | custom SSH hosts) with RTT & connection details
 --   - Per-project calibrated 12-color palette (auto-assigned + manual override) & working text shimmer
@@ -47,6 +47,29 @@ type ChildTabView = {
 	elapsed: string,
 	done: boolean,
 	isRenamed: boolean,
+	isSplit: boolean?,
+}
+
+type TopTabView = {
+	id: number,
+	position: number,
+	paneId: number,
+	paneCount: number,
+	label: string,
+	fullLabel: string,
+	kind: string,
+	state: ItemState,
+	shown: boolean,
+	done: boolean,
+	isRenamed: boolean,
+}
+
+type ActiveSessionView = {
+	id: number,
+	name: string,
+	color: string,
+	projIdx: number?,
+	tabs: { TopTabView },
 }
 
 type HostInfo = {
@@ -95,11 +118,40 @@ local MAX_FT_WIDTH = 640
 local DEFAULT_SB_WIDTH = 236
 local MIN_SB_WIDTH = 184
 local MAX_SB_WIDTH = 420
-local GIT_TTL_MS = 15000
+local GIT_TTL_MS = 60000
+local POLL_MS = 4000
+local STORE_CACHE_MS = 5000
 
 local mounted = false
+local userHidden = false
+local remountScheduled = false
+local remountAttempts = 0
+local mountGen = 0
+local MAX_REMOUNT_ATTEMPTS = 5
 local lastModelSig = ""
+local lastBuiltModel: any = nil
+local refreshScheduled = false
+local refreshGen = 0
+local refreshDueAt = 0
+local pendingForce = false
+local cachedStore: Store? = nil
+local cachedStoreAt = 0
+local cachedColors: { [number]: string }? = nil
+local shortPathCache: { [string]: string } = {}
+local envUserProfile = tern.getenv("USERPROFILE") or ""
+local envHome = tern.getenv("HOME") or ""
+local envUserProfileEsc = if envUserProfile ~= "" then envUserProfile:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1") else ""
+local envHomeEsc = if envHome ~= "" then envHome:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1") else ""
 local refreshSidebar: (cx: WindowCx, force: boolean?) -> ()
+local scheduleRefresh: (delayMs: number?, force: boolean?) -> ()
+local mountSidebar: (cx: WindowCx) -> ()
+
+local function optStr(v: any): string?
+	if type(v) == "string" and v ~= "" then
+		return v
+	end
+	return nil
+end
 
 -- Live pane transition & attention tracking (keyed by pane ID so split tabs track each block independently)
 local lastPaneState: { [number]: ItemState } = {}
@@ -170,6 +222,34 @@ end
 
 local function saveCollapsed()
 	kvSet("collapsed_sections", collapsedSections)
+end
+
+local rawCollapsedProjects = kvGet("collapsed_projects")
+local collapsedProjects: { [string]: boolean } = {}
+if type(rawCollapsedProjects) == "table" then
+	for k, v in rawCollapsedProjects do
+		if type(k) == "string" and v == true then
+			collapsedProjects[k] = true
+		end
+	end
+end
+
+local function projectFoldKey(p: Project): string
+	if p.id and p.id ~= "" then
+		return "id:" .. p.id
+	end
+	return (p.host or "local") .. ":" .. p.cwd .. ":" .. p.name
+end
+
+local function toggleProjectFold(p: Project)
+	local fk = projectFoldKey(p)
+	if collapsedProjects[fk] then
+		collapsedProjects[fk] = nil
+	else
+		collapsedProjects[fk] = true
+	end
+	kvSet("collapsed_projects", collapsedProjects)
+	scheduleRefresh(16, true)
 end
 
 local function applyFtWidthCss(w: number)
@@ -264,8 +344,8 @@ local function applyPanelHeightCss(topPx: number?)
 	panelTopPx = clamped
 	tern.css(
 		"sp-height",
-		"aside#sidebar > nav.tn-vt { flex: 1 1 0 !important; max-height: none !important; min-height: 44px !important; }\n"
-			.. "aside#sidebar > .plugin-mount:not(:has(.ho-root-collapsed)) { "
+		"html.tabs-v:has(aside#sidebar .ho-root) aside#sidebar > nav.tn-vt { flex: 1 1 0 !important; max-height: none !important; min-height: 44px !important; }\n"
+			.. "html.tabs-v:has(aside#sidebar .ho-root) aside#sidebar > .plugin-mount:not(:has(.ho-root-collapsed)) { "
 			.. "flex: 0 0 clamp(36px, calc(100vh - "
 			.. tostring(clamped)
 			.. "px - 10px), calc(100vh - 104px)) !important; "
@@ -273,7 +353,7 @@ local function applyPanelHeightCss(topPx: number?)
 			.. tostring(clamped)
 			.. "px - 10px), calc(100vh - 104px)) !important; "
 			.. "min-height: 0 !important; }\n"
-			.. "aside#sidebar > .plugin-mount:has(.ho-root-collapsed) { flex: none !important; height: auto !important; }"
+			.. "html.tabs-v:has(aside#sidebar .ho-root) aside#sidebar > .plugin-mount:has(.ho-root-collapsed) { flex: none !important; height: auto !important; }"
 	)
 end
 
@@ -350,17 +430,18 @@ local function generateProjectId(projects: { Project }, name: string): string
 end
 
 local function shortenPath(path: string): string
+	local cached = shortPathCache[path]
+	if cached ~= nil then
+		return cached
+	end
 	local s = path
-	local userProfile = tern.getenv("USERPROFILE")
-	if userProfile and userProfile ~= "" then
-		local escaped = userProfile:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
-		s = s:gsub("^" .. escaped .. "\\", "~\\")
+	if envUserProfileEsc ~= "" then
+		s = s:gsub("^" .. envUserProfileEsc .. "\\", "~\\")
 	end
-	local home = tern.getenv("HOME")
-	if home and home ~= "" then
-		local escaped = home:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
-		s = s:gsub("^" .. escaped .. "/", "~/")
+	if envHomeEsc ~= "" then
+		s = s:gsub("^" .. envHomeEsc .. "/", "~/")
 	end
+	shortPathCache[path] = s
 	return s
 end
 
@@ -381,17 +462,80 @@ local function avatarInitial(name: string): string
 	return string.sub(cleaned, 1, 1)
 end
 
-local function loadStore(): Store
-	if not tern.fs.exists(PROJECTS_FILE) then
-		return { version = 2, groups = {}, projects = {} }
+type ProjectRef = {
+	id: string?,
+	name: string,
+	host: string,
+	cwd: string,
+}
+
+local function makeProjectRef(p: Project): ProjectRef
+	return {
+		id = p.id,
+		name = p.name,
+		host = p.host or "local",
+		cwd = p.cwd,
+	}
+end
+
+local function resolveProjectIndex(store: Store, ref: ProjectRef): number?
+	if ref.id and ref.id ~= "" then
+		for i, p in store.projects do
+			if p.id == ref.id then
+				return i
+			end
+		end
+	end
+	for i, p in store.projects do
+		if p.name == ref.name and (p.host or "local") == ref.host and p.cwd == ref.cwd then
+			return i
+		end
+	end
+	return nil
+end
+
+local function resolveProjectByToken(store: Store, token: string): (Project?, number?)
+	local rawId = string.match(token, "^id:(.+)$")
+	if rawId then
+		for i, p in store.projects do
+			if p.id == rawId then
+				return p, i
+			end
+		end
+		return nil, nil
+	end
+	local rawIdx = string.match(token, "^idx:(%d+)$")
+	if rawIdx then
+		local idx = tonumber(rawIdx)
+		if idx and store.projects[idx] then
+			return store.projects[idx], idx
+		end
+		return nil, nil
+	end
+	if string.match(token, "^%d+$") then
+		local idx = tonumber(token)
+		if idx and store.projects[idx] then
+			return store.projects[idx], idx
+		end
+	end
+	return nil, nil
+end
+
+local function parseStoreFromDisk(): (Store?, string?)
+	local okEx, exists = pcall(tern.fs.exists, PROJECTS_FILE)
+	if not okEx then
+		return nil, "Could not stat " .. PROJECTS_FILE
+	end
+	if not exists then
+		return { version = 2, groups = {}, projects = {} }, nil
 	end
 	local ok, raw = pcall(tern.fs.read, PROJECTS_FILE, 512 * 1024)
 	if not ok or type(raw) ~= "string" then
-		return { version = 2, groups = {}, projects = {} }
+		return nil, "Could not read " .. PROJECTS_FILE
 	end
 	local okDec, decoded = pcall(tern.json.decode, raw)
 	if not okDec or type(decoded) ~= "table" then
-		return { version = 2, groups = {}, projects = {} }
+		return nil, "Invalid JSON in " .. PROJECTS_FILE
 	end
 
 	local groups: { Group } = {}
@@ -430,10 +574,40 @@ local function loadStore(): Store
 		version = 2,
 		groups = groups,
 		projects = projects,
-	}
+	}, nil
 end
 
-local function saveStore(store: Store)
+local function loadStore(): Store
+	local nowMs = tern.now()
+	if cachedStore ~= nil and (nowMs - cachedStoreAt) < STORE_CACHE_MS then
+		return cachedStore
+	end
+	local parsed, _err = parseStoreFromDisk()
+	if parsed ~= nil then
+		cachedStore = parsed
+		cachedStoreAt = nowMs
+		cachedColors = nil
+		return parsed
+	end
+	-- Never cache a read/parse failure as an empty store
+	if cachedStore ~= nil then
+		return cachedStore
+	end
+	return { version = 2, groups = {}, projects = {} }
+end
+
+local function loadStoreFresh(cx: WindowCx?): Store?
+	local parsed, err = parseStoreFromDisk()
+	if parsed == nil then
+		if cx then
+			cx:toast("warning", "Cannot save projects", tostring(err))
+		end
+		return nil
+	end
+	return parsed
+end
+
+local function saveStore(store: Store, cx: WindowCx?): boolean
 	local cleanGroups = {}
 	for _, g in store.groups do
 		table.insert(cleanGroups, {
@@ -476,7 +650,17 @@ local function saveStore(store: Store)
 		groups = tern.json.array(cleanGroups),
 		projects = tern.json.array(cleanProjects),
 	}
-	tern.fs.write(PROJECTS_FILE, tern.json.encode(payload, true))
+	local okWrite, errWrite = pcall(tern.fs.write, PROJECTS_FILE, tern.json.encode(payload, true))
+	if not okWrite then
+		tern.log.warn("projects-dashboard saveStore failed:", tostring(errWrite))
+		if cx then
+			cx:toast("warning", "Could not save projects", tostring(errWrite))
+		end
+		return false
+	end
+	cachedStore = nil
+	cachedColors = nil
+	return true
 end
 
 local function findGroupById(store: Store, gid: string?): (Group?, number?)
@@ -533,7 +717,9 @@ local function cleanSessionTitle(raw: string): string
 		if not ok or not cp then
 			break
 		end
-		local isPua = (cp >= 0xE000 and cp <= 0xF8FF) or (cp >= 0xF0000 and cp <= 0x10FFFF)
+		local isPua = (cp >= 0xE000 and cp <= 0xF8FF)
+			or (cp >= 0xF0000 and cp <= 0x10FFFF)
+			or (cp >= 0x2800 and cp <= 0x28FF) -- braille spinners
 		if isPua then
 			local nextIdx = utf8.offset(s, 2)
 			if not nextIdx then
@@ -662,8 +848,9 @@ local function resolveChildLabel(
 		end
 	end
 	-- 3. Fallback to agent command / program name / tab name
-	if ag and ag.command and ag.command ~= "" then
-		local cmd = cleanProgramName(ag.command)
+	local agCmd = if ag then optStr(ag.command) else nil
+	if agCmd then
+		local cmd = cleanProgramName(agCmd)
 		if isSplit then
 			local full = cmd .. " " .. tostring(paneIdx)
 			return full, full, hasCustomName
@@ -700,15 +887,24 @@ local function isAgentProgram(name: string): boolean
 		or string.find(low, "agent", 1, true) ~= nil
 end
 
-local function buildSessionDetails(cx: WindowCx, curSessionId: number): {
-	[number]: { state: ItemState, hasDone: boolean, children: { ChildTabView } },
-}
+local function buildSessionDetails(
+	cx: WindowCx,
+	curSessionId: number,
+	allPanes: { PaneInfo },
+	allAgents: { AgentBlock },
+	allTabs: { TabInfo },
+	focusedPane: number?
+): (
+	{ [number]: { state: ItemState, hasDone: boolean, children: { ChildTabView } } },
+	{ [number]: PaneInfo },
+	{ [number]: AgentBlock }
+)
 	local bySession: { [number]: { state: ItemState, hasDone: boolean, children: { ChildTabView } } } = {}
 	local paneById: { [number]: PaneInfo } = {}
 	local panesByTab: { [number]: { number } } = {}
 	local agentByPane: { [number]: AgentBlock } = {}
 
-	for _, p in cx.session:panes() do
+	for _, p in allPanes do
 		paneById[p.pane] = p
 		if p.tab and not p.floating and not p.parked then
 			local bucket = panesByTab[p.tab]
@@ -719,34 +915,31 @@ local function buildSessionDetails(cx: WindowCx, curSessionId: number): {
 			table.insert(bucket, p.pane)
 		end
 	end
-	local okAgents, agents = pcall(function()
-		return cx.agents:list()
-	end)
-	if okAgents and type(agents) == "table" then
-		for _, a in agents do
-			agentByPane[a.pane] = a
-		end
+	for _, a in allAgents do
+		agentByPane[a.pane] = a
 	end
 
-	local focusedPane = cx.session:focused()
 	local nowMs = tern.now()
 	local seenPaneIds: { [number]: boolean } = {}
 	local rank: { [ItemState]: number } = { base = 0, idle = 1, working = 2, waiting = 3 }
 
-	for _, t in cx.session:tabs() do
+	for _, t in allTabs do
 		local entry = bySession[t.session]
 		if not entry then
 			entry = { state = "idle", hasDone = false, children = {} }
 			bySession[t.session] = entry
 		end
 
-		-- Collect every tiled pane inside this tab in visual tree order
+		-- Collect every tiled pane inside this tab in visual tree order.
+		-- Avoid expensive cx.session:layout() IPC for single-pane tabs.
 		local paneIds: { number } = {}
-		local okLay, lay = pcall(function()
-			return cx.session:layout(t.id)
-		end)
-		if okLay and lay and lay.root then
-			collectTreePanes(lay.root, paneIds)
+		if (t.panes or 1) > 1 then
+			local okLay, lay = pcall(function()
+				return cx.session:layout(t.id)
+			end)
+			if okLay and lay and lay.root then
+				collectTreePanes(lay.root, paneIds)
+			end
 		end
 		if #paneIds == 0 and panesByTab[t.id] then
 			for _, pid in panesByTab[t.id] do
@@ -764,8 +957,9 @@ local function buildSessionDetails(cx: WindowCx, curSessionId: number): {
 			local ag = agentByPane[pid]
 
 			local st: ItemState = "idle"
-			local fallbackProg = if pInfo and pInfo.program and pInfo.program ~= "" then pInfo.program else t.program
-			local prog = cleanProgramName(if ag and ag.command then ag.command else fallbackProg)
+			local fallbackProg = (if pInfo then optStr(pInfo.program) else nil) or optStr(t.program) or ""
+			local agCmd = if ag then optStr(ag.command) else nil
+			local prog = cleanProgramName(agCmd or fallbackProg)
 			local kind = "term"
 
 			if ag or isAgentProgram(prog) then
@@ -841,6 +1035,7 @@ local function buildSessionDetails(cx: WindowCx, curSessionId: number): {
 				elapsed = elapsed,
 				done = isDone,
 				isRenamed = isRenamed,
+				isSplit = isSplit,
 			})
 
 			if isDone then
@@ -861,13 +1056,14 @@ local function buildSessionDetails(cx: WindowCx, curSessionId: number): {
 		end
 	end
 
-	return bySession
+	return bySession, paneById, agentByPane
 end
 
-local function findAnyRemoteHost(cx: WindowCx, hostName: string, sshAddr: string?): ManagedHost?
+local function findAnyRemoteHost(cx: WindowCx, hostName: string, sshAddr: string?, hostList: { ManagedHost }?): ManagedHost?
 	local wantHost = hostName:lower()
 	local wantSsh = (sshAddr or ""):lower()
-	for _, h in cx.hosts:list() do
+	local list = hostList or cx.hosts:list()
+	for _, h in list do
 		if h.kind == "remote" then
 			local hName = (h.name or ""):lower()
 			local hAddr = (h.address or ""):lower()
@@ -882,16 +1078,17 @@ local function findAnyRemoteHost(cx: WindowCx, hostName: string, sshAddr: string
 	return nil
 end
 
-local function collectHosts(store: Store, cx: WindowCx): { HostInfo }
+local function collectHosts(store: Store, cx: WindowCx, hostList: { ManagedHost }?): { HostInfo }
 	local seen: { [string]: boolean } = { ["local"] = true }
 	local hosts: { HostInfo } = {
 		{ id = "local", label = "Local", connected = true, detail = "This computer", rttMs = nil },
 	}
+	local list = hostList or cx.hosts:list()
 	for _, p in store.projects do
 		local h = p.host or "local"
 		if not seen[h] then
 			seen[h] = true
-			local mh = findAnyRemoteHost(cx, h, p.ssh)
+			local mh = findAnyRemoteHost(cx, h, p.ssh, list)
 			local conn = (mh ~= nil and mh.state == "connected")
 			local rtt: number? = if mh and type(mh.rtt_ms) == "number" then math.floor(mh.rtt_ms + 0.5) else nil
 			local detail = ""
@@ -936,7 +1133,7 @@ local function getGitBranchAsync(cx: WindowCx, cwd: string): string
 			local changed = (not old) or (old.branch ~= branch)
 			gitBranchCache[cwdKey] = { branch = branch, ts = tern.now(), pending = false }
 			if changed and freshCx and mounted then
-				refreshSidebar(freshCx)
+				scheduleRefresh(120, false)
 			end
 		end)
 	else
@@ -996,8 +1193,21 @@ local function buildModel(cx: WindowCx)
 		sessionByName[s.name] = s
 	end
 
-	local details = buildSessionDetails(cx, curId)
-	local hosts = collectHosts(store, cx)
+	-- Fetch session/pane/agent/tab/host snapshots once per model build (shared with activeSession)
+	local allPanes = cx.session:panes()
+	local allTabs = cx.session:tabs()
+	local focusedPane = cx.session:focused()
+	local allHosts = cx.hosts:list()
+	local allAgents: { AgentBlock } = {}
+	local okAgents, agList = pcall(function()
+		return cx.agents:list()
+	end)
+	if okAgents and type(agList) == "table" then
+		allAgents = agList
+	end
+
+	local details, paneById, agentByPane = buildSessionDetails(cx, curId, allPanes, allAgents, allTabs, focusedPane)
+	local hosts = collectHosts(store, cx, allHosts)
 
 	-- Validate scope still exists
 	local validScope = (scope == "all")
@@ -1031,14 +1241,19 @@ local function buildModel(cx: WindowCx)
 	local doneCount = 0
 	local openCount = 0
 	local remoteConn = false
-	for _, h in cx.hosts:list() do
+	for _, h in allHosts do
 		if h.kind == "remote" and h.state == "connected" then
 			remoteConn = true
 			break
 		end
 	end
 
-	local projectColors = assignProjectColors(store.projects)
+	local curProjIdx: number? = nil
+	local curProjColor = "slate"
+	if cachedColors == nil then
+		cachedColors = assignProjectColors(store.projects)
+	end
+	local projectColors = cachedColors :: { [number]: string }
 	for i, p in store.projects do
 		local host = p.host or "local"
 		local altName = host .. "/" .. p.name
@@ -1055,6 +1270,10 @@ local function buildModel(cx: WindowCx)
 
 		if matched then
 			isSelected = (matched.id == curId)
+			if isSelected then
+				curProjIdx = i
+				curProjColor = projectColors[i] or "slate"
+			end
 			local d = details[matched.id]
 			if d then
 				state = d.state
@@ -1096,8 +1315,115 @@ local function buildModel(cx: WindowCx)
 			selected = isSelected,
 			state = state,
 			hasDone = hasDone,
+			collapsed = collapsedProjects[projectFoldKey(p)] == true,
 			children = tern.json.array(children),
 		})
+	end
+
+	-- Build active session top tab bar view (works for both registered projects and ad-hoc sessions)
+	local activeSession: ActiveSessionView? = nil
+	if cur then
+		local curDetail = details[cur.id]
+		local childByTab: { [number]: { ChildTabView } } = {}
+		if curDetail then
+			for _, ch in curDetail.children do
+				local bucket = childByTab[ch.tabId]
+				if not bucket then
+					bucket = {}
+					childByTab[ch.tabId] = bucket
+				end
+				table.insert(bucket, ch)
+			end
+		end
+
+		local activeTabId: number? = nil
+		if focusedPane then
+			local okTabOf, fTab = pcall(function()
+				return cx.session:tab_of(focusedPane)
+			end)
+			if okTabOf and fTab then
+				activeTabId = fTab
+			end
+		end
+
+		local rawTabs: { TabInfo } = {}
+		for _, t in allTabs do
+			if t.session == cur.id then
+				table.insert(rawTabs, t)
+			end
+		end
+		table.sort(rawTabs, function(a, b)
+			return a.position < b.position
+		end)
+		if activeTabId == nil and #rawTabs > 0 then
+			activeTabId = rawTabs[1].id
+		end
+
+		local stateRank: { [ItemState]: number } = { base = 0, idle = 1, working = 2, waiting = 3 }
+		local topTabs: { TopTabView } = {}
+		for _, t in rawTabs do
+			local kids = childByTab[t.id] or {}
+			local st: ItemState = if t.busy then "working" else "idle"
+			local isDone = false
+			local primaryPaneId = t.pane
+			local kind = "term"
+			if #kids > 0 then
+				st = "idle"
+				for _, ch in kids do
+					if (stateRank[ch.state] or 0) > (stateRank[st] or 0) then
+						st = ch.state
+					end
+					if ch.done then
+						isDone = true
+					end
+					if ch.focused then
+						primaryPaneId = ch.paneId
+					end
+					if ch.kind == "agent" then
+						kind = "agent"
+					end
+				end
+			else
+				local pTop = paneById[t.pane]
+				local agTop = agentByPane[t.pane]
+				local agTopCmd = if agTop then optStr(agTop.command) else nil
+				local progTop = cleanProgramName(agTopCmd or optStr(t.program) or "")
+				if agTop or isAgentProgram(progTop) then
+					kind = "agent"
+				elseif pTop and pTop.kind and pTop.kind ~= "terminal" and pTop.kind ~= "agent" then
+					kind = "other"
+				end
+			end
+
+			local pInfoTop = paneById[primaryPaneId]
+			local agInfoTop = agentByPane[primaryPaneId]
+			local agInfoCmd = if agInfoTop then optStr(agInfoTop.command) else nil
+			local progInfoTop = cleanProgramName(agInfoCmd or optStr(t.program) or "")
+			local label, fullLabel, isRenamed = resolveChildLabel(t, pInfoTop, agInfoTop, progInfoTop, false, 1)
+			local pCount = if #kids > 0 then #kids else (t.panes or 1)
+
+			table.insert(topTabs, {
+				id = t.id,
+				position = t.position,
+				paneId = primaryPaneId,
+				paneCount = pCount,
+				label = label,
+				fullLabel = fullLabel,
+				kind = kind,
+				state = st,
+				shown = (t.id == activeTabId),
+				done = isDone,
+				isRenamed = isRenamed,
+			})
+		end
+
+		activeSession = {
+			id = cur.id,
+			name = cur.name,
+			color = curProjColor,
+			projIdx = curProjIdx,
+			tabs = tern.json.array(topTabs),
+		}
 	end
 
 	local collapsedList: { [string]: boolean } = {}
@@ -1111,6 +1437,7 @@ local function buildModel(cx: WindowCx)
 		groups = tern.json.array(groupViews),
 		projects = tern.json.array(views),
 		hosts = tern.json.array(hosts),
+		activeSession = activeSession,
 		panelCollapsed = panelCollapsed,
 		activeOnly = activeOnly,
 		stripPrefixes = stripPrefixes,
@@ -1132,21 +1459,80 @@ local function buildModel(cx: WindowCx)
 	}
 end
 
+local function scheduleRemount(delayMs: number?)
+	if userHidden or remountScheduled then
+		return
+	end
+	if remountAttempts >= MAX_REMOUNT_ATTEMPTS then
+		tern.log.warn("projects-dashboard reached max remount attempts:", remountAttempts)
+		return
+	end
+	local waitMs = delayMs or math.min(10000, 600 * (2 ^ remountAttempts))
+	remountAttempts += 1
+	remountScheduled = true
+	tern.timer(waitMs, function(freshCx)
+		remountScheduled = false
+		if freshCx and not mounted and not userHidden then
+			local ok, err = pcall(mountSidebar, freshCx)
+			if not ok then
+				tern.log.warn("projects-dashboard remount error:", tostring(err))
+				mounted = false
+				lastModelSig = ""
+				lastBuiltModel = nil
+				scheduleRemount()
+			end
+		end
+	end)
+end
+
 refreshSidebar = function(cx: WindowCx, force: boolean?)
 	if not mounted then
 		return
 	end
 	local model = buildModel(cx)
+	lastBuiltModel = model
 	local sig = tern.json.encode(model)
 	if not force and sig == lastModelSig then
 		return
 	end
 	lastModelSig = sig
-	local ok = pcall(tern.ui.update, MOUNT_ID, model)
+	local ok, err = pcall(tern.ui.update, MOUNT_ID, model)
 	if not ok then
+		tern.log.warn("projects-dashboard ui.update failed:", tostring(err))
 		mounted = false
 		lastModelSig = ""
+		lastBuiltModel = nil
+		scheduleRemount()
 	end
+end
+
+scheduleRefresh = function(delayMs: number?, force: boolean?)
+	if force then
+		pendingForce = true
+	end
+	local waitMs = delayMs or 150
+	local nowMs = tern.now()
+	local targetAt = nowMs + waitMs
+	-- Let urgent requests (e.g. 16ms click) preempt an already-queued slower refresh (e.g. 150ms title burst)
+	if refreshScheduled and targetAt >= refreshDueAt then
+		return
+	end
+	refreshGen += 1
+	local myGen = refreshGen
+	refreshScheduled = true
+	refreshDueAt = targetAt
+	tern.timer(waitMs, function(freshCx)
+		if myGen ~= refreshGen then
+			return
+		end
+		local doForce = pendingForce
+		refreshScheduled = false
+		refreshDueAt = 0
+		pendingForce = false
+		if freshCx and mounted then
+			pcall(refreshSidebar, freshCx, doForce)
+		end
+	end)
 end
 
 local function unlockProjectSessions(cx: WindowCx)
@@ -1210,7 +1596,7 @@ local function openProject(cx: WindowCx, project: Project, forceNewTab: boolean?
 		else
 			cx.sessions:create({ name = project.name, cwd = project.cwd })
 		end
-		refreshSidebar(cx)
+		scheduleRefresh(16, false)
 		return
 	end
 
@@ -1226,7 +1612,7 @@ local function openProject(cx: WindowCx, project: Project, forceNewTab: boolean?
 		else
 			cx.sessions:create({ name = project.name, cwd = project.cwd })
 		end
-		refreshSidebar(cx)
+		scheduleRefresh(16, false)
 		return
 	end
 
@@ -1247,7 +1633,7 @@ local function openProject(cx: WindowCx, project: Project, forceNewTab: boolean?
 				launch = { command = makeSshCmd(project) },
 			})
 		end
-		refreshSidebar(cx)
+		scheduleRefresh(16, false)
 		return
 	end
 
@@ -1262,7 +1648,7 @@ local function openProject(cx: WindowCx, project: Project, forceNewTab: boolean?
 			cx.layout:close(initialPane)
 		end)
 	end
-	refreshSidebar(cx)
+	scheduleRefresh(16, false)
 end
 
 local function focusProjectPane(cx: WindowCx, project: Project, paneId: number)
@@ -1270,7 +1656,7 @@ local function focusProjectPane(cx: WindowCx, project: Project, paneId: number)
 	pcall(function()
 		cx.layout:focus(paneId)
 	end)
-	refreshSidebar(cx)
+	scheduleRefresh(16, false)
 end
 
 local function findTabInfo(cx: WindowCx, tabId: number): TabInfo?
@@ -1300,7 +1686,7 @@ local function applyTabName(cx: WindowCx, projIdx: number?, tabId: number, name:
 		cx:toast("error", "Could not rename tab", tostring(err))
 		return
 	end
-	refreshSidebar(cx, true)
+	scheduleRefresh(16, true)
 end
 
 local function promptRenameTab(cx: WindowCx, projIdx: number?, tabId: number)
@@ -1326,40 +1712,85 @@ local function promptConfirmCloseTab(cx: WindowCx, projIdx: number?, paneId: num
 		then t.name
 		elseif t and t.title and t.title ~= "" then cleanSessionTitle(t.title)
 		else ("Tab " .. tostring(tabId))
+	local paneCount = if t then (t.panes or 1) else 1
+	local items: { any } = {}
+	if paneCount > 1 then
+		table.insert(items, { label = "Close this pane", detail = "Closes only the selected pane; sibling panes stay open", icon = "trash", act = "pane" })
+		table.insert(items, { label = "Close all " .. tostring(paneCount) .. " panes in tab", detail = "Closes the entire split tab", icon = "trash", act = "tab" })
+		table.insert(items, { label = "Cancel", detail = "Keep tab open", icon = "x", act = "no" })
+	else
+		table.insert(items, { label = "Close \"" .. label .. "\"", detail = "Closes the tab and stops its process", icon = "trash", act = "pane" })
+		table.insert(items, { label = "Cancel", detail = "Keep tab open", icon = "x", act = "no" })
+	end
 	cx:pick({
-		items = {
-			{ label = "Close \"" .. label .. "\"", detail = "Closes the tab's pane", icon = "trash", act = "yes" },
-			{ label = "Cancel", detail = "Keep tab open", icon = "x", act = "no" },
-		},
-		placeholder = "Close tab \"" .. label .. "\"?",
+		items = items,
+		placeholder = if paneCount > 1 then ("Close pane or tab \"" .. label .. "\"?") else ("Close tab \"" .. label .. "\"?"),
 		icon = "trash",
 		action = "confirm",
 	}):next(function(choice, _err, cx1)
-		if not choice or not cx1 or choice.act ~= "yes" then
+		if not choice or not cx1 or choice.act == "no" then
 			return
 		end
-		local ok, err = pcall(function()
-			cx1.layout:close(paneId)
-		end)
-		if not ok then
-			cx1:toast("warning", "Could not close tab", tostring(err))
-			return
+		if choice.act == "tab" then
+			local leaves: { number } = {}
+			local seenPane: { [number]: boolean } = {}
+			local function addPane(pid: number?)
+				if pid and not seenPane[pid] then
+					seenPane[pid] = true
+					table.insert(leaves, pid)
+				end
+			end
+			local okLay, lay = pcall(function()
+				return cx1.session:layout(tabId)
+			end)
+			if not okLay or not lay or not lay.root then
+				cx1:toast("warning", "Could not read tab layout", "Nothing closed; try closing individual panes")
+				return
+			end
+			collectTreePanes(lay.root, leaves)
+			for _, pid in leaves do
+				seenPane[pid] = true
+			end
+			if type(lay.floats) == "table" then
+				for _, fl in lay.floats do
+					if fl and type(fl.pane) == "number" then
+						addPane(fl.pane)
+					end
+				end
+			end
+			if #leaves == 0 then
+				addPane(paneId)
+			end
+			for _, pid in leaves do
+				pcall(function()
+					cx1.layout:close(pid)
+				end)
+				unreadDonePanes[pid] = nil
+			end
+		else
+			local ok, err = pcall(function()
+				cx1.layout:close(paneId)
+			end)
+			if not ok then
+				cx1:toast("warning", "Could not close pane", tostring(err))
+				return
+			end
+			unreadDonePanes[paneId] = nil
 		end
-		unreadDonePanes[paneId] = nil
-		refreshSidebar(cx1, true)
+		scheduleRefresh(16, true)
 	end)
 end
 
 local function jumpNextAttention(cx: WindowCx)
 	local store = loadStore()
-	local model = buildModel(cx)
-	local queue: { { projIdx: number, paneId: number, tabId: number, priority: number } } = {}
+	local model = if mounted and lastBuiltModel then lastBuiltModel else buildModel(cx)
+	local queue: { { projRef: ProjectRef, projIdx: number, paneId: number, tabId: number, priority: number } } = {}
 	for _, p in model.projects do
 		for _, ch in p.children do
 			if ch.state == "waiting" then
-				table.insert(queue, { projIdx = p.index, paneId = ch.paneId, tabId = ch.tabId, priority = 1 })
+				table.insert(queue, { projRef = { id = if p.id ~= "" then p.id else nil, name = p.name, host = p.host, cwd = p.cwd }, projIdx = p.index, paneId = ch.paneId, tabId = ch.tabId, priority = 1 })
 			elseif ch.done then
-				table.insert(queue, { projIdx = p.index, paneId = ch.paneId, tabId = ch.tabId, priority = 2 })
+				table.insert(queue, { projRef = { id = if p.id ~= "" then p.id else nil, name = p.name, host = p.host, cwd = p.cwd }, projIdx = p.index, paneId = ch.paneId, tabId = ch.tabId, priority = 2 })
 			end
 		end
 	end
@@ -1386,8 +1817,10 @@ local function jumpNextAttention(cx: WindowCx)
 		end
 	end
 	local target = queue[pickIdx]
-	local proj = store.projects[target.projIdx]
+	local resolvedIdx = resolveProjectIndex(store, target.projRef)
+	local proj = if resolvedIdx then store.projects[resolvedIdx] else nil
 	if not proj then
+		cx:toast("warning", "Project list changed", "Could not find \"" .. target.projRef.name .. "\"")
 		return
 	end
 	lastAttentionPaneId = target.paneId
@@ -1395,17 +1828,56 @@ local function jumpNextAttention(cx: WindowCx)
 	focusProjectPane(cx, proj, target.paneId)
 end
 
-local function splitTabByDrag(cx: WindowCx, projIdx: number, draggedPaneId: number, draggedTabId: number, dir: string)
+local function detachPaneToNewTab(cx: WindowCx, paneId: number, srcTabId: number, targetPos: number?)
+	local cur = cx.sessions:current()
+	local srcTab = findTabInfo(cx, srcTabId)
+	if not cur or not srcTab or srcTab.session ~= cur.id then
+		cx:toast("info", "Switch project first", "Open that project to separate its split panes")
+		return
+	end
+
+	-- Only detach when the containing tab actually holds 2+ tiled panes
+	local paneCount = srcTab.panes or 1
+	local okLay, lay = pcall(function()
+		return cx.session:layout(srcTabId)
+	end)
+	if okLay and lay and lay.root then
+		local leaves: { number } = {}
+		collectTreePanes(lay.root, leaves)
+		if #leaves > 0 then
+			paneCount = #leaves
+		end
+	end
+	if paneCount < 2 then
+		return
+	end
+
+	local ok, newTabId, err = pcall(function()
+		return cx.layout:move_to_new_tab(paneId, cur.id, { focus = true })
+	end)
+	if not ok or type(newTabId) ~= "number" then
+		cx:toast("warning", "Could not separate tab", tostring(err or newTabId))
+		return
+	end
+	if targetPos then
+		pcall(function()
+			cx.layout:order_tab(newTabId, targetPos)
+		end)
+	end
+	scheduleRefresh(16, true)
+end
+
+local function splitTabByDrag(cx: WindowCx, projIdx: number?, draggedPaneId: number, draggedTabId: number, dir: string)
 	local store = loadStore()
-	local proj = store.projects[projIdx]
-	local projName = if proj then proj.name else "this project"
+	local proj = if projIdx then store.projects[projIdx] else nil
+	local cur = cx.sessions:current()
+	local projName = if proj then proj.name elseif cur then cur.name else "this session"
 
 	local draggedTab = findTabInfo(cx, draggedTabId)
 	if not draggedTab then
 		cx:toast("warning", "Cannot split tab", "Tab is no longer open")
 		return
 	end
-	local cur = cx.sessions:current()
 	if not cur or draggedTab.session ~= cur.id then
 		cx:toast("info", "Switch project first", "Open " .. projName .. " to split its tabs")
 		return
@@ -1490,7 +1962,7 @@ local function splitTabByDrag(cx: WindowCx, projIdx: number, draggedPaneId: numb
 		cx:toast("info", "Could not move tab", projName)
 		return
 	end
-	refreshSidebar(cx, true)
+	scheduleRefresh(16, true)
 end
 
 local function closeProjectSession(cx: WindowCx, project: Project)
@@ -1508,11 +1980,11 @@ local function closeProjectSession(cx: WindowCx, project: Project)
 		end)
 	end
 	cx.sessions:close(existing.id)
-	refreshSidebar(cx)
+	scheduleRefresh(16, true)
 end
 
 -- Interactive Group & Project Management flows
-local function promptNewGroup(cx: WindowCx, assignProjectIdx: number?)
+local function promptNewGroup(cx: WindowCx, assignProjRef: ProjectRef?)
 	cx:prompt({
 		placeholder = "New group name (e.g. Research, Infra, Clients)",
 		icon = "folder-plus",
@@ -1544,17 +2016,33 @@ local function promptNewGroup(cx: WindowCx, assignProjectIdx: number?)
 				return
 			end
 			local color = if choice and type(choice.colorId) == "string" then choice.colorId else "blue"
-			local store = loadStore()
+			local store = loadStoreFresh(cx2)
+			if not store then
+				return
+			end
 			local gid = generateGroupId(store.groups, trimmed)
 			table.insert(store.groups, {
 				id = gid,
 				name = trimmed,
 				color = color,
 			})
-			if assignProjectIdx and store.projects[assignProjectIdx] then
-				store.projects[assignProjectIdx].group = gid
+			local assignedMsg = trimmed
+			local missingAssign = false
+			if assignProjRef then
+				local aIdx = resolveProjectIndex(store, assignProjRef)
+				if aIdx and store.projects[aIdx] then
+					store.projects[aIdx].group = gid
+				else
+					missingAssign = true
+					assignedMsg = trimmed .. " (could not move \"" .. assignProjRef.name .. "\" — list changed)"
+				end
 			end
-			saveStore(store)
+			if not saveStore(store, cx2) then
+				return
+			end
+			if missingAssign and assignProjRef then
+				cx2:toast("warning", "Project list changed", "Created group, but could not assign \"" .. assignProjRef.name .. "\"")
+			end
 			-- Switch to Group view so the user immediately sees the new group
 			if scope == "all" and viewMode ~= "group" then
 				viewMode = "group"
@@ -1562,8 +2050,8 @@ local function promptNewGroup(cx: WindowCx, assignProjectIdx: number?)
 			end
 			collapsedSections["grp:" .. gid] = nil
 			saveCollapsed()
-			refreshSidebar(cx2, true)
-			cx2:toast("success", "Group created", trimmed)
+			scheduleRefresh(16, true)
+			cx2:toast("success", "Group created", assignedMsg)
 		end)
 	end)
 end
@@ -1587,14 +2075,19 @@ local function promptRenameGroup(cx: WindowCx, groupId: string)
 		if trimmed == "" then
 			return
 		end
-		local fresh = loadStore()
+		local fresh = loadStoreFresh(cx1)
+		if not fresh then
+			return
+		end
 		local fg = findGroupById(fresh, groupId)
 		if not fg then
 			return
 		end
 		fg.name = trimmed
-		saveStore(fresh)
-		refreshSidebar(cx1, true)
+		if not saveStore(fresh, cx1) then
+			return
+		end
+		scheduleRefresh(16, true)
 	end)
 end
 
@@ -1622,19 +2115,27 @@ local function promptRecolorGroup(cx: WindowCx, groupId: string)
 		if not choice or not cx1 or type(choice.colorId) ~= "string" then
 			return
 		end
-		local fresh = loadStore()
+		local fresh = loadStoreFresh(cx1)
+		if not fresh then
+			return
+		end
 		local fg = findGroupById(fresh, groupId)
 		if not fg then
 			return
 		end
 		fg.color = choice.colorId
-		saveStore(fresh)
-		refreshSidebar(cx1, true)
+		if not saveStore(fresh, cx1) then
+			return
+		end
+		scheduleRefresh(16, true)
 	end)
 end
 
 local function moveGroupOrder(cx: WindowCx, groupId: string, delta: number)
-	local store = loadStore()
+	local store = loadStoreFresh(cx)
+	if not store then
+		return
+	end
 	local _, idx = findGroupById(store, groupId)
 	if not idx then
 		return
@@ -1646,12 +2147,17 @@ local function moveGroupOrder(cx: WindowCx, groupId: string, delta: number)
 	local tmp = store.groups[idx]
 	store.groups[idx] = store.groups[target]
 	store.groups[target] = tmp
-	saveStore(store)
-	refreshSidebar(cx, true)
+	if not saveStore(store, cx) then
+		return
+	end
+	scheduleRefresh(16, true)
 end
 
 local function deleteGroup(cx: WindowCx, groupId: string)
-	local store = loadStore()
+	local store = loadStoreFresh(cx)
+	if not store then
+		return
+	end
 	local g, idx = findGroupById(store, groupId)
 	if not g or not idx then
 		return
@@ -1663,8 +2169,10 @@ local function deleteGroup(cx: WindowCx, groupId: string)
 			p.group = nil
 		end
 	end
-	saveStore(store)
-	refreshSidebar(cx, true)
+	if not saveStore(store, cx) then
+		return
+	end
+	scheduleRefresh(16, true)
 	cx:toast("info", "Group removed", "\"" .. name .. "\" projects moved to Ungrouped")
 end
 
@@ -1731,19 +2239,26 @@ local function promptDeleteGroupPicker(cx: WindowCx)
 	end)
 end
 
-local function moveProjectToGroup(cx: WindowCx, projIdx: number, groupId: string?)
-	local store = loadStore()
-	local p = store.projects[projIdx]
-	if not p then
+local function moveProjectToGroup(cx: WindowCx, projRef: ProjectRef, groupId: string?)
+	local store = loadStoreFresh(cx)
+	if not store then
 		return
 	end
+	local projIdx = resolveProjectIndex(store, projRef)
+	if not projIdx then
+		cx:toast("warning", "Project list changed", "Please retry moving \"" .. projRef.name .. "\"")
+		return
+	end
+	local p = store.projects[projIdx]
 	if groupId and groupId ~= "" then
 		p.group = groupId
 	else
 		p.group = nil
 	end
-	saveStore(store)
-	refreshSidebar(cx, true)
+	if not saveStore(store, cx) then
+		return
+	end
+	scheduleRefresh(16, true)
 end
 
 local function promptMoveProjectGroup(cx: WindowCx, projIdx: number)
@@ -1752,6 +2267,7 @@ local function promptMoveProjectGroup(cx: WindowCx, projIdx: number)
 	if not p then
 		return
 	end
+	local projRef = makeProjectRef(p)
 	local items: { any } = {}
 	for _, g in store.groups do
 		table.insert(items, {
@@ -1785,11 +2301,11 @@ local function promptMoveProjectGroup(cx: WindowCx, projIdx: number)
 			return
 		end
 		if choice.kind == "existing" and type(choice.groupId) == "string" then
-			moveProjectToGroup(cx1, projIdx, choice.groupId)
+			moveProjectToGroup(cx1, projRef, choice.groupId)
 		elseif choice.kind == "none" then
-			moveProjectToGroup(cx1, projIdx, nil)
+			moveProjectToGroup(cx1, projRef, nil)
 		elseif choice.kind == "create" then
-			promptNewGroup(cx1, projIdx)
+			promptNewGroup(cx1, projRef)
 		end
 	end)
 end
@@ -1842,7 +2358,10 @@ local function promptNewProject(cx: WindowCx, defaultGroupId: string?)
 				if cleanName == "" then
 					cleanName = baseName
 				end
-				local store = loadStore()
+				local store = loadStoreFresh(cxC)
+				if not store then
+					return
+				end
 				table.insert(store.projects, {
 					id = generateProjectId(store.projects, cleanName),
 					name = cleanName,
@@ -1852,8 +2371,10 @@ local function promptNewProject(cx: WindowCx, defaultGroupId: string?)
 					group = if defaultGroupId and defaultGroupId ~= "" then defaultGroupId else nil,
 					source = "custom",
 				})
-				saveStore(store)
-				refreshSidebar(cxC, true)
+				if not saveStore(store, cxC) then
+					return
+				end
+				scheduleRefresh(16, true)
 				cxC:toast("success", "Project added", cleanName .. " (" .. hostId .. ")")
 			end)
 		end)
@@ -1896,6 +2417,7 @@ local function promptRecolorProject(cx: WindowCx, projIdx: number)
 	if not p then
 		return
 	end
+	local projRef = makeProjectRef(p)
 	local items: { any } = {
 		{
 			label = "Auto (unique color)",
@@ -1922,14 +2444,20 @@ local function promptRecolorProject(cx: WindowCx, projIdx: number)
 		if not choice or not cx1 or type(choice.colorId) ~= "string" then
 			return
 		end
-		local fresh = loadStore()
-		local fp = fresh.projects[projIdx]
-		if not fp then
+		local fresh = loadStoreFresh(cx1)
+		if not fresh then
 			return
 		end
-		fp.color = if choice.colorId == "__auto__" then nil else choice.colorId
-		saveStore(fresh)
-		refreshSidebar(cx1, true)
+		local freshIdx = resolveProjectIndex(fresh, projRef)
+		if not freshIdx then
+			cx1:toast("warning", "Project list changed", "Please retry changing color for \"" .. projRef.name .. "\"")
+			return
+		end
+		fresh.projects[freshIdx].color = if choice.colorId == "__auto__" then nil else choice.colorId
+		if not saveStore(fresh, cx1) then
+			return
+		end
+		scheduleRefresh(16, true)
 	end)
 end
 
@@ -1939,6 +2467,7 @@ local function promptRenameProject(cx: WindowCx, projIdx: number)
 	if not p then
 		return
 	end
+	local projRef = makeProjectRef(p)
 	cx:prompt({
 		value = p.name,
 		placeholder = "Project display name",
@@ -1952,26 +2481,39 @@ local function promptRenameProject(cx: WindowCx, projIdx: number)
 		if trimmed == "" then
 			return
 		end
-		local fresh = loadStore()
-		if not fresh.projects[projIdx] then
+		local fresh = loadStoreFresh(cx1)
+		if not fresh then
 			return
 		end
-		fresh.projects[projIdx].name = trimmed
-		saveStore(fresh)
-		refreshSidebar(cx1, true)
+		local freshIdx = resolveProjectIndex(fresh, projRef)
+		if not freshIdx then
+			cx1:toast("warning", "Project list changed", "Please retry renaming \"" .. projRef.name .. "\"")
+			return
+		end
+		fresh.projects[freshIdx].name = trimmed
+		if not saveStore(fresh, cx1) then
+			return
+		end
+		scheduleRefresh(16, true)
 	end)
 end
 
-local function removeProject(cx: WindowCx, projIdx: number)
-	local store = loadStore()
-	local p = store.projects[projIdx]
-	if not p then
+local function removeProject(cx: WindowCx, projRef: ProjectRef)
+	local store = loadStoreFresh(cx)
+	if not store then
 		return
 	end
-	local name = p.name
-	table.remove(store.projects, projIdx)
-	saveStore(store)
-	refreshSidebar(cx, true)
+	local freshIdx = resolveProjectIndex(store, projRef)
+	if not freshIdx then
+		cx:toast("warning", "Project list changed", "Could not find \"" .. projRef.name .. "\"")
+		return
+	end
+	local name = store.projects[freshIdx].name
+	table.remove(store.projects, freshIdx)
+	if not saveStore(store, cx) then
+		return
+	end
+	scheduleRefresh(16, true)
 	cx:toast("info", "Project removed from list", name)
 end
 
@@ -1981,6 +2523,7 @@ local function promptConfirmRemoveProject(cx: WindowCx, projIdx: number)
 	if not p then
 		return
 	end
+	local projRef = makeProjectRef(p)
 	cx:pick({
 		items = {
 			{ label = "Remove \"" .. p.name .. "\" from list", detail = "Files & running terminals stay untouched", icon = "trash", act = "yes" },
@@ -1991,20 +2534,27 @@ local function promptConfirmRemoveProject(cx: WindowCx, projIdx: number)
 		action = "confirm",
 	}):next(function(choice, _err, cx1)
 		if choice and cx1 and choice.act == "yes" then
-			removeProject(cx1, projIdx)
+			removeProject(cx1, projRef)
 		end
 	end)
 end
 
-local function togglePinProject(cx: WindowCx, projIdx: number)
-	local store = loadStore()
-	local p = store.projects[projIdx]
-	if not p then
+local function togglePinProject(cx: WindowCx, projRef: ProjectRef)
+	local store = loadStoreFresh(cx)
+	if not store then
 		return
 	end
+	local freshIdx = resolveProjectIndex(store, projRef)
+	if not freshIdx then
+		cx:toast("warning", "Project list changed", "Please retry pinning \"" .. projRef.name .. "\"")
+		return
+	end
+	local p = store.projects[freshIdx]
 	p.pinned = not (p.pinned == true)
-	saveStore(store)
-	refreshSidebar(cx, true)
+	if not saveStore(store, cx) then
+		return
+	end
+	scheduleRefresh(16, true)
 end
 
 local function setAllSectionsCollapsed(cx: WindowCx, collapsed: boolean)
@@ -2022,20 +2572,23 @@ local function setAllSectionsCollapsed(cx: WindowCx, collapsed: boolean)
 		collapsedSections["grp:__none__"] = true
 	end
 	saveCollapsed()
-	refreshSidebar(cx, true)
+	scheduleRefresh(16, true)
 end
 
 local function openProjectsFile(cx: WindowCx)
+	cachedStore = nil
+	cachedColors = nil
 	local p = tern.plugin.dir .. "\\projects.json"
 	cx.docs:open(p)
 end
 
 local function schedulePoll()
-	tern.timer(2000, function(cx)
-		if cx and mounted then
-			refreshSidebar(cx)
-		end
+	tern.timer(POLL_MS, function(cx)
+		-- Reschedule FIRST so a single error or 50ms budget raise can never permanently kill polling
 		schedulePoll()
+		if cx and mounted and not refreshScheduled then
+			pcall(refreshSidebar, cx)
+		end
 	end)
 end
 
@@ -2055,14 +2608,14 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 		if w then
 			applyFtWidthCss(w)
 			kvSet("ft_width", ftWidth)
-			refreshSidebar(evCx, true)
+			scheduleRefresh(16, true)
 		end
 		return
 	elseif ev.ev == "ft_reset" then
 		clearFtPreviewCss()
 		applyFtWidthCss(DEFAULT_FT_WIDTH)
 		kvSet("ft_width", DEFAULT_FT_WIDTH)
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
 		return
 	-- Live GPU-composited preview resize events from left sidebar drag grip
 	elseif ev.ev == "sb_preview" then
@@ -2079,14 +2632,14 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 		if w then
 			applySbWidthCss(w)
 			kvSet("sb_width", sbWidth)
-			refreshSidebar(evCx, true)
+			scheduleRefresh(16, true)
 		end
 		return
 	elseif ev.ev == "sb_reset" then
 		clearSbPreviewCss()
 		applySbWidthCss(DEFAULT_SB_WIDTH)
 		kvSet("sb_width", DEFAULT_SB_WIDTH)
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
 		return
 	-- Live GPU-composited vertical resize events for Projects panel top divider
 	elseif ev.ev == "sp_preview" then
@@ -2107,7 +2660,7 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			end
 			applyPanelHeightCss(topY)
 			kvSet("panel_top_px", panelTopPx)
-			refreshSidebar(evCx, true)
+			scheduleRefresh(16, true)
 		end
 		return
 	elseif ev.ev == "sp_reset" then
@@ -2116,18 +2669,17 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 		kvSet("panel_collapsed", false)
 		applyPanelHeightCss(nil)
 		kvSet("panel_top_px", nil)
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
 		return
 	end
 
-	-- Search input updates
+	-- Search input updates are filtered locally inside side.luau; just persist query without triggering buildModel
 	if ev.key == "search_input" and ev.ev == "input" then
 		searchQuery = ev.value or ""
-		refreshSidebar(evCx, true)
 		return
 	end
 
-	-- Drag-and-drop: project onto group header, OR nested tab onto 4-way/center split overlay
+	-- Drag-and-drop: project onto group header, tab onto 4-way/center split overlay, OR top tab onto another top tab to reorder
 	if ev.ev == "drop" and type(ev.value) == "string" then
 		local payload = ev.value:match("^([^\t]+)") or ""
 		local dirMap: { [string]: string } = {
@@ -2139,6 +2691,15 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 		}
 		local splitDir = dirMap[ev.key]
 		if splitDir then
+			local topSrcPos, topPaneStr, topTabStr = string.match(payload, "^tab:top:(%d+):(%d+):(%d+)$")
+			if topSrcPos and topPaneStr and topTabStr then
+				local paneId = tonumber(topPaneStr)
+				local tabId = tonumber(topTabStr)
+				if paneId and tabId then
+					splitTabByDrag(evCx, nil, paneId, tabId, splitDir)
+				end
+				return
+			end
 			local pIdxStr, paneStr, tabStr = string.match(payload, "^tab:(%d+):(%d+):(%d+)$")
 			local pIdx = if pIdxStr then tonumber(pIdxStr) else nil
 			local paneId = if paneStr then tonumber(paneStr) else nil
@@ -2149,15 +2710,83 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			return
 		end
 
-		local idxStr = string.match(payload, "^proj:(%d+)$")
-		local projIdx = if idxStr then tonumber(idxStr) else nil
-		if projIdx then
+		-- Dropped onto empty space / "+" of the top tab bar -> separate a split pane into its own single tab
+		if ev.key == "tbar_drop" then
+			local _, topPaneStr, topTabStr = string.match(payload, "^tab:top:(%d+):(%d+):(%d+)$")
+			if topPaneStr and topTabStr then
+				detachPaneToNewTab(evCx, tonumber(topPaneStr) :: number, tonumber(topTabStr) :: number, nil)
+				return
+			end
+			local _, sidePaneStr, sideTabStr = string.match(payload, "^tab:(%d+):(%d+):(%d+)$")
+			if sidePaneStr and sideTabStr then
+				detachPaneToNewTab(evCx, tonumber(sidePaneStr) :: number, tonumber(sideTabStr) :: number, nil)
+				return
+			end
+			return
+		end
+
+		-- Dropped onto a specific top tab:
+		--   - Top tab -> horizontal reorder (always resolve fresh dstPos from live tab info)
+		--   - Sidebar split pane -> separate into its own single tab at dstPos (or reorder if already single-pane)
+		local dstPosStr, dstTabStr = string.match(ev.key, "^ttab_(%d+)_(%d+)$")
+		if dstPosStr and dstTabStr then
+			local dstTabId = tonumber(dstTabStr)
+			local dstTab = if dstTabId then findTabInfo(evCx, dstTabId) else nil
+			local dstPos = if dstTab then dstTab.position else tonumber(dstPosStr)
+			local _, _, srcTopTabStr = string.match(payload, "^tab:top:(%d+):(%d+):(%d+)$")
+			if srcTopTabStr then
+				local srcTabId = tonumber(srcTopTabStr)
+				if srcTabId and dstPos and dstTabId and srcTabId ~= dstTabId then
+					local ok, err = pcall(function()
+						evCx.layout:order_tab(srcTabId, dstPos)
+					end)
+					if not ok then
+						evCx:toast("warning", "Could not reorder tab", tostring(err))
+					else
+						scheduleRefresh(16, true)
+					end
+				end
+				return
+			end
+			local _, sidePaneStr, sideTabStr = string.match(payload, "^tab:(%d+):(%d+):(%d+)$")
+			if sidePaneStr and sideTabStr and dstPos and dstTabId then
+				local sidePaneId = tonumber(sidePaneStr) :: number
+				local sideTabId = tonumber(sideTabStr) :: number
+				local srcTab = findTabInfo(evCx, sideTabId)
+				if srcTab and (srcTab.panes or 1) >= 2 then
+					detachPaneToNewTab(evCx, sidePaneId, sideTabId, dstPos)
+				elseif sideTabId ~= dstTabId then
+					local ok, err = pcall(function()
+						evCx.layout:order_tab(sideTabId, dstPos)
+					end)
+					if not ok then
+						evCx:toast("warning", "Could not reorder tab", tostring(err))
+					else
+						scheduleRefresh(16, true)
+					end
+				end
+			end
+			return
+		end
+
+		local projTok = string.match(payload, "^proj:(.+)$")
+		if projTok then
 			local targetGid = string.match(ev.key, "^mbar_grp:(.+)$")
 			if targetGid then
-				if targetGid == "__none__" then
-					moveProjectToGroup(evCx, projIdx, nil)
+				local store = loadStoreFresh(evCx)
+				if not store then
+					return
+				end
+				local proj = resolveProjectByToken(store, projTok)
+				if proj then
+					local projRef = makeProjectRef(proj)
+					if targetGid == "__none__" then
+						moveProjectToGroup(evCx, projRef, nil)
+					else
+						moveProjectToGroup(evCx, projRef, targetGid)
+					end
 				else
-					moveProjectToGroup(evCx, projIdx, targetGid)
+					evCx:toast("warning", "Project list changed", "Please retry moving that project")
 				end
 			end
 		end
@@ -2174,20 +2803,15 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			promptNewGroup(evCx, nil)
 			return
 		-- Header More menu
-		elseif ev.value == "view:toggle" then
-			viewMode = if viewMode == "host" then "group" else "host"
-			kvSet("view_mode", viewMode)
-			refreshSidebar(evCx, true)
-			return
 		elseif ev.value == "view:host" then
 			viewMode = "host"
 			kvSet("view_mode", viewMode)
-			refreshSidebar(evCx, true)
+			scheduleRefresh(16, true)
 			return
 		elseif ev.value == "view:group" then
 			viewMode = "group"
 			kvSet("view_mode", viewMode)
-			refreshSidebar(evCx, true)
+			scheduleRefresh(16, true)
 			return
 		elseif ev.value == "sec:expandall" then
 			setAllSectionsCollapsed(evCx, false)
@@ -2201,23 +2825,23 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			kvSet("panel_collapsed", false)
 			applyPanelHeightCss(nil)
 			kvSet("panel_top_px", nil)
-			refreshSidebar(evCx, true)
+			scheduleRefresh(16, true)
 			return
 		elseif ev.value == "app:resetsbwidth" then
 			clearSbPreviewCss()
 			applySbWidthCss(DEFAULT_SB_WIDTH)
 			kvSet("sb_width", DEFAULT_SB_WIDTH)
-			refreshSidebar(evCx, true)
+			scheduleRefresh(16, true)
 			return
 		elseif ev.value == "app:toggleprefix" then
 			stripPrefixes = not stripPrefixes
 			kvSet("strip_prefixes", stripPrefixes)
-			refreshSidebar(evCx, true)
+			scheduleRefresh(16, true)
 			return
 		elseif ev.value == "app:togglesort" then
 			sortMode = if sortMode == "status" then "manual" else "status"
 			kvSet("sort_mode", sortMode)
-			refreshSidebar(evCx, true)
+			scheduleRefresh(16, true)
 			return
 		elseif ev.value == "app:edit" then
 			openProjectsFile(evCx)
@@ -2227,7 +2851,51 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			return
 		end
 
+		-- Top tab bar context menu actions: "ttab:<act>:..."
+		local ttFocusPane = string.match(ev.value, "^ttab:focus:(%d+)$")
+		if ttFocusPane then
+			local paneId = tonumber(ttFocusPane)
+			if paneId then
+				unreadDonePanes[paneId] = nil
+				pcall(function()
+					evCx.layout:focus(paneId)
+				end)
+				scheduleRefresh(16, true)
+			end
+			return
+		end
+		local ttRenTab = string.match(ev.value, "^ttab:rename:(%d+)$")
+		if ttRenTab then
+			promptRenameTab(evCx, nil, tonumber(ttRenTab) :: number)
+			return
+		end
+		local ttClrTab = string.match(ev.value, "^ttab:clearname:(%d+)$")
+		if ttClrTab then
+			applyTabName(evCx, nil, tonumber(ttClrTab) :: number, nil)
+			return
+		end
+		local ttDetPane, ttDetTab = string.match(ev.value, "^ttab:detach:(%d+):(%d+)$")
+		if ttDetPane and ttDetTab then
+			detachPaneToNewTab(evCx, tonumber(ttDetPane) :: number, tonumber(ttDetTab) :: number, nil)
+			return
+		end
+		local ttSplitDir, ttSplitPane, ttSplitTab = string.match(ev.value, "^ttab:split:(%a+):(%d+):(%d+)$")
+		if ttSplitDir and ttSplitPane and ttSplitTab then
+			splitTabByDrag(evCx, nil, tonumber(ttSplitPane) :: number, tonumber(ttSplitTab) :: number, ttSplitDir)
+			return
+		end
+		local ttClsPane, ttClsTab = string.match(ev.value, "^ttab:close:(%d+):(%d+)$")
+		if ttClsPane and ttClsTab then
+			promptConfirmCloseTab(evCx, nil, tonumber(ttClsPane) :: number, tonumber(ttClsTab) :: number)
+			return
+		end
+
 		-- Nested child tab actions: "ch:<act>:..."
+		local chDetPane, chDetTab = string.match(ev.value, "^ch:detach:(%d+):(%d+)$")
+		if chDetPane and chDetTab then
+			detachPaneToNewTab(evCx, tonumber(chDetPane) :: number, tonumber(chDetTab) :: number, nil)
+			return
+		end
 		local chFocusProj, chFocusPane, chFocusTab = string.match(ev.value, "^ch:focus:(%d+):(%d+):(%d+)$")
 		if chFocusProj and chFocusPane and chFocusTab then
 			local pIdx = tonumber(chFocusProj)
@@ -2275,12 +2943,15 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			return
 		end
 
-		-- Project menu actions: "proj:<act>:<idx>"
-		local act, idxStr = string.match(ev.value, "^(%a+):(%d+)$")
-		local idx = if idxStr then tonumber(idxStr) else nil
-		local store = loadStore()
-		local proj = if idx then store.projects[idx] else nil
-		if proj and idx then
+		-- Project menu actions: "<act>:id:<id>" or "<act>:idx:<idx>" (never falls back from id: to index)
+		local act, tok = string.match(ev.value, "^(%a+):(.+)$")
+		if act and tok then
+			local store = loadStore()
+			local proj, idx = resolveProjectByToken(store, tok)
+			if not proj or not idx then
+				evCx:toast("warning", "Project list changed", "Please refresh and try again")
+				return
+			end
 			if act == "open" then
 				openProject(evCx, proj, false)
 			elseif act == "newtab" then
@@ -2290,7 +2961,9 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			elseif act == "color" then
 				promptRecolorProject(evCx, idx)
 			elseif act == "pin" then
-				togglePinProject(evCx, idx)
+				togglePinProject(evCx, makeProjectRef(proj))
+			elseif act == "fold" then
+				toggleProjectFold(proj)
 			elseif act == "rename" then
 				promptRenameProject(evCx, idx)
 			elseif act == "copy" then
@@ -2299,26 +2972,18 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			elseif act == "remove" then
 				promptConfirmRemoveProject(evCx, idx)
 			elseif act == "close" then
-				closeProjectSession(evCx, proj)
+				-- Resolve against fresh disk store before destructive session close
+				local fresh = loadStoreFresh(evCx)
+				if not fresh then
+					return
+				end
+				local freshProj = resolveProjectByToken(fresh, tok)
+				if freshProj then
+					closeProjectSession(evCx, freshProj)
+				else
+					evCx:toast("warning", "Project list changed", "Session was not closed")
+				end
 			end
-		end
-		return
-	end
-
-	-- Confirmed destructive action forwarded from persistent confirm_host anchor
-	if ev.ev == "confirm_exec" and type(ev.value) == "string" then
-		local gId = string.match(ev.value, "^delgrp:(.+)$")
-		if gId then
-			deleteGroup(evCx, gId)
-			return
-		end
-		local pIdxStr = string.match(ev.value, "^remproj:(%d+)$")
-		if pIdxStr then
-			local idx = tonumber(pIdxStr)
-			if idx then
-				removeProject(evCx, idx)
-			end
-			return
 		end
 		return
 	end
@@ -2331,28 +2996,28 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 	if ev.key == "btn_collapse" or ev.key == "head_chev" or ev.key == "head_title" or ev.key == "head_summary" then
 		panelCollapsed = not panelCollapsed
 		kvSet("panel_collapsed", panelCollapsed)
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
 		return
 	elseif ev.key == "btn_search" then
 		searchOpen = not searchOpen
 		if not searchOpen then
 			searchQuery = ""
 		end
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
 		return
 	elseif ev.key == "search_clear" then
 		searchQuery = ""
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
 		return
 	elseif ev.key == "btn_active" then
 		activeOnly = not activeOnly
 		kvSet("active_only", activeOnly)
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
 		return
-	elseif ev.key == "btn_viewmode" or ev.key == "foot_mode" then
+	elseif ev.key == "btn_viewmode" or ev.key == "ft_mode" then
 		viewMode = if viewMode == "host" then "group" else "host"
 		kvSet("view_mode", viewMode)
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
 		return
 	elseif ev.key == "ft_warn" then
 		jumpNextAttention(evCx)
@@ -2364,7 +3029,7 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 	if segId then
 		scope = segId
 		kvSet("scope", scope)
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
 		return
 	end
 
@@ -2377,7 +3042,18 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			collapsedSections[secKey] = true
 		end
 		saveCollapsed()
-		refreshSidebar(evCx, true)
+		scheduleRefresh(16, true)
+		return
+	end
+
+	-- Project card fold/unfold toggle: "pfold:<token>"
+	local pfoldTok = string.match(ev.key, "^pfold:(.+)$")
+	if pfoldTok then
+		local store = loadStore()
+		local proj = resolveProjectByToken(store, pfoldTok)
+		if proj then
+			toggleProjectFold(proj)
+		end
 		return
 	end
 
@@ -2388,6 +3064,160 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 		local store = loadStore()
 		if idx and store.projects[idx] then
 			openProject(evCx, store.projects[idx], true)
+		end
+		return
+	end
+
+	-- Top tab bar session pill click -> open project/session switcher (reuse lastBuiltModel only while mounted)
+	if ev.key == "tbar_sess" then
+		local model = if mounted and lastBuiltModel then lastBuiltModel else buildModel(evCx)
+		local store = loadStore()
+		local items = {}
+		local seenSess: { [number]: boolean } = {}
+		for _, v in model.projects do
+			local badge = if v.state == "waiting"
+				then "[Needs you] "
+				elseif v.state == "working" then "[working] "
+				elseif v.state == "idle" then "[open] "
+				else ""
+			local groupLabel = if v.groupName ~= "" then v.groupName else (if v.host == "local" then "Local" else v.host)
+			table.insert(items, {
+				label = v.name,
+				detail = badge .. v.host .. " · " .. v.shortPath,
+				group = groupLabel,
+				icon = if v.host == "local" then "folder" else "server",
+				current = v.selected,
+				projRef = { id = if v.id ~= "" then v.id else nil, name = v.name, host = v.host, cwd = v.cwd },
+			})
+			if v.selected then
+				local cur = evCx.sessions:current()
+				if cur then
+					seenSess[cur.id] = true
+				end
+			end
+		end
+		for _, s in evCx.sessions:list() do
+			local matchedProj = false
+			for _, p in store.projects do
+				if s.name == p.name or ((p.host or "local") ~= "local" and s.name == ((p.host or "") .. "/" .. p.name)) then
+					matchedProj = true
+					break
+				end
+			end
+			if not matchedProj and not seenSess[s.id] then
+				table.insert(items, {
+					label = s.name,
+					detail = "Open session",
+					group = "Sessions",
+					icon = "terminal",
+					sessionId = s.id,
+				})
+			end
+		end
+		evCx:pick({
+			items = items,
+			placeholder = "Switch session or project…",
+			icon = "layers",
+			action = "switch",
+		}):next(function(choice, _err, freshCx)
+			if not choice or not freshCx then
+				return
+			end
+			if type(choice.sessionId) == "number" then
+				freshCx.sessions:switch(choice.sessionId)
+				refreshSidebar(freshCx, true)
+			elseif type(choice.projRef) == "table" then
+				local freshStore = loadStore()
+				local rIdx = resolveProjectIndex(freshStore, choice.projRef)
+				if rIdx and freshStore.projects[rIdx] then
+					openProject(freshCx, freshStore.projects[rIdx], false)
+				else
+					freshCx:toast("warning", "Project list changed", "Please retry switching project")
+				end
+			end
+		end)
+		return
+	end
+
+	-- Top tab bar "+" new tab button
+	if ev.key == "tbar_add" then
+		local cur = evCx.sessions:current()
+		local cwd: string? = nil
+		if cur then
+			local store = loadStore()
+			for _, p in store.projects do
+				if cur.name == p.name or ((p.host or "local") ~= "local" and cur.name == ((p.host or "") .. "/" .. p.name)) then
+					cwd = p.cwd
+					break
+				end
+			end
+		end
+		evCx.layout:new_tab(if cwd then { cwd = cwd } else nil)
+		scheduleRefresh(16, true)
+		return
+	end
+
+	-- Top tab bar close button ("×") — only close idle plain terminal panes immediately;
+	-- confirm for split, busy, agent, editor/notebook/file/other, or uninspectable tabs.
+	local tclsStr = string.match(ev.key, "^tcls_(%d+)$")
+	if tclsStr then
+		local tabId = tonumber(tclsStr)
+		local t = if tabId then findTabInfo(evCx, tabId) else nil
+		if t then
+			local pInfo: PaneInfo? = nil
+			local okPane, resPane = pcall(function()
+				return evCx.session:pane(t.pane)
+			end)
+			if okPane then
+				pInfo = resPane
+			end
+			local isAgent = false
+			local okAg, agList = pcall(function()
+				return evCx.agents:list()
+			end)
+			if okAg and type(agList) == "table" then
+				for _, ag in agList do
+					if ag and ag.pane == t.pane then
+						isAgent = true
+						break
+					end
+				end
+			end
+			local isIdlePlainTerminal = (t.panes or 1) <= 1
+				and t.busy ~= true
+				and pInfo ~= nil
+				and pInfo.kind == "terminal"
+				and pInfo.busy ~= true
+				and okAg
+				and not isAgent
+			if not isIdlePlainTerminal then
+				promptConfirmCloseTab(evCx, nil, t.pane, t.id)
+			else
+				local ok, err = pcall(function()
+					evCx.layout:close(t.pane)
+				end)
+				if not ok then
+					evCx:toast("warning", "Could not close tab", tostring(err))
+				else
+					unreadDonePanes[t.pane] = nil
+					scheduleRefresh(16, true)
+				end
+			end
+		end
+		return
+	end
+
+	-- Top tab bar tab click -> focus tab
+	local _, ttTabStr = string.match(ev.key, "^ttab_(%d+)_(%d+)$")
+	if ttTabStr then
+		local tabId = tonumber(ttTabStr)
+		local t = if tabId then findTabInfo(evCx, tabId) else nil
+		if t then
+			unreadDonePanes[t.pane] = nil
+			pcall(function()
+				evCx.layout:focus(t.pane)
+			end)
+			scheduleRefresh(16, true)
 		end
 		return
 	end
@@ -2416,7 +3246,8 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 	end
 end
 
-local function mountSidebar(cx: WindowCx)
+mountSidebar = function(cx: WindowCx)
+	userHidden = false
 	applyFtWidthCss(ftWidth)
 	applySbWidthCss(sbWidth)
 	applyPanelHeightCss(panelTopPx)
@@ -2426,17 +3257,42 @@ local function mountSidebar(cx: WindowCx)
 		return
 	end
 	mounted = true
+	mountGen += 1
+	local myMountGen = mountGen
 	local initialModel = buildModel(cx)
+	lastBuiltModel = initialModel
 	lastModelSig = tern.json.encode(initialModel)
-	tern.ui.mount(MOUNT_ID, {
+	local okMount, errMount = pcall(tern.ui.mount, MOUNT_ID, {
 		ui = "sidebar",
 		slot = "sidebar.panel",
 		model = initialModel,
 		event = handleEvent,
-		closed = function()
+		closed = function(reason, err)
 			mounted = false
+			lastModelSig = ""
+			lastBuiltModel = nil
+			tern.log.warn("projects-dashboard sidebar closed:", tostring(reason), tostring(err))
+			if not userHidden then
+				scheduleRemount()
+			end
 		end,
 	})
+	if not okMount then
+		mounted = false
+		lastModelSig = ""
+		lastBuiltModel = nil
+		tern.log.warn("projects-dashboard mount failed:", tostring(errMount))
+		if not userHidden then
+			scheduleRemount()
+		end
+	else
+		-- Only reset backoff once this specific mount generation stays alive for 5s
+		tern.timer(5000, function()
+			if myMountGen == mountGen and mounted and not userHidden then
+				remountAttempts = 0
+			end
+		end)
+	end
 end
 
 tern.on("window_start", function(cx)
@@ -2444,16 +3300,28 @@ tern.on("window_start", function(cx)
 end)
 
 tern.timer(80, function(cx)
-	if cx and not mounted then
+	if cx and not mounted and not userHidden then
 		mountSidebar(cx)
 	end
 end)
 
 schedulePoll()
 
-for _, evName in { "focus", "pane_created", "pane_closed", "tab_created", "tab_closed", "command_started", "command_finished", "title" } do
-	tern.on(evName :: any, function(_ev, cx)
-		refreshSidebar(cx)
+for _, evName in {
+	"focus",
+	"pane_created",
+	"pane_closed",
+	"tab_created",
+	"tab_closed",
+	"command_started",
+	"command_finished",
+	"title",
+	"agent_state",
+	"agent_finished",
+	"session_ended",
+} do
+	tern.on(evName :: any, function(_ev, _cx)
+		scheduleRefresh(150, false)
 	end)
 end
 
@@ -2484,7 +3352,7 @@ tern.command({
 				group = groupLabel,
 				icon = if v.host == "local" then "folder" else "server",
 				current = v.selected,
-				index = v.index,
+				projRef = { id = if v.id ~= "" then v.id else nil, name = v.name, host = v.host, cwd = v.cwd },
 			})
 		end
 		cx:pick({
@@ -2493,10 +3361,13 @@ tern.command({
 			icon = "folder",
 			action = "open",
 		}):next(function(choice, _err, freshCx)
-			if choice and freshCx and type(choice.index) == "number" then
-				local p = store.projects[choice.index]
-				if p then
-					openProject(freshCx, p, false)
+			if choice and freshCx and type(choice.projRef) == "table" then
+				local freshStore = loadStore()
+				local rIdx = resolveProjectIndex(freshStore, choice.projRef)
+				if rIdx and freshStore.projects[rIdx] then
+					openProject(freshCx, freshStore.projects[rIdx], false)
+				else
+					freshCx:toast("warning", "Project list changed", "Please retry opening that project")
 				end
 			end
 		end)
@@ -2647,8 +3518,12 @@ tern.command({
 	icon = "sidebar",
 	run = function(cx)
 		if mounted then
+			userHidden = true
+			remountAttempts = 0
 			tern.ui.unmount(MOUNT_ID)
 			mounted = false
+			lastModelSig = ""
+			lastBuiltModel = nil
 		else
 			mountSidebar(cx)
 		end

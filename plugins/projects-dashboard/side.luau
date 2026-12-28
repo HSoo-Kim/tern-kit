@@ -1,5 +1,5 @@
 --!strict
--- Apple / Linear-inspired workspace dashboard UI bundle for Tern (v1.1.0).
+-- Apple / Linear-inspired workspace dashboard UI bundle for Tern (v1.3.9).
 -- Features:
 --   - Clean collapsible header (slim 40px rail in horizontal tabs mode) with Search, Active, Add (+), More (⋯)
 --   - macOS-style segmented host scope control (All | Local | custom hosts) + Host/Flat ↔ Group view toggle
@@ -21,6 +21,7 @@ type ChildTabView = {
 	elapsed: string?,
 	done: boolean?,
 	isRenamed: boolean?,
+	isSplit: boolean?,
 }
 
 type GroupView = {
@@ -54,13 +55,37 @@ type ProjectView = {
 	selected: boolean,
 	state: ItemState,
 	hasDone: boolean?,
+	collapsed: boolean?,
 	children: { ChildTabView },
+}
+
+type TopTabView = {
+	id: number,
+	position: number,
+	paneId: number,
+	paneCount: number,
+	label: string,
+	fullLabel: string,
+	kind: string,
+	state: ItemState,
+	shown: boolean,
+	done: boolean,
+	isRenamed: boolean,
+}
+
+type ActiveSessionView = {
+	id: number,
+	name: string,
+	color: string,
+	projIdx: number?,
+	tabs: { TopTabView },
 }
 
 type SidebarModel = {
 	groups: { GroupView },
 	projects: { ProjectView },
 	hosts: { HostView },
+	activeSession: ActiveSessionView?,
 	panelCollapsed: boolean,
 	activeOnly: boolean,
 	stripPrefixes: boolean?,
@@ -87,12 +112,54 @@ local DEFAULT_SB_WIDTH = 236
 local MIN_SB_WIDTH = 184
 local MAX_SB_WIDTH = 420
 
+type SlotMeta = {
+	projIdx: number,
+	prefix: string,
+	showHostTag: boolean,
+	enableDrag: boolean,
+}
+
+type SectionMeta = {
+	kind: "host" | "group" | "pinned" | "flat",
+	secKey: string,
+	wrapKey: string,
+	prefix: string,
+	hostId: string?,
+	itemIndices: { number },
+}
+
 local dynamicNodes: { string } = {}
 local segNodes: { string } = {}
+local topNodes: { string } = {}
 local projectIndexMap: { [number]: ProjectView } = {}
 local childByKey: { [string]: { projIdx: number, ch: ChildTabView, draggable: boolean } } = {}
+local topTabByKey: { [string]: { tab: TopTabView, draggable: boolean } } = {}
+local topTabNodes: { [number]: string } = {}
+local topTabSigs: { [number]: string } = {}
+local topOrderSig = ""
+local lastTopSessSig = ""
+local lastShownTabId: number? = nil
+local lastHasAnySplit = false
 local groupById: { [string]: GroupView } = {}
 local totalGroups = 0
+local lastSegSig = ""
+local lastLayoutSig = ""
+local lastFootSig = ""
+local lastProjectSigs: { [string]: string } = {}
+local slotMetas: { [string]: SlotMeta } = {}
+local slotRootNodes: { [string]: string } = {}
+local slotOwnedChildren: { [string]: { string } } = {}
+local slotOwnedElapsed: { [string]: { string } } = {}
+local slotOwnedDrag: { [string]: { string } } = {}
+local sectionMetas: { [string]: SectionMeta } = {}
+local sectionBadgeSigs: { [string]: string } = {}
+local lastModel: SidebarModel? = nil
+local liveElapsedKeys: { [string]: { projIdx: number, paneId: number, lastText: string, tipBase: string, rowKey: string } } = {}
+local liveRttKeys: { [string]: { hostId: string, lastText: string } } = {}
+local liveHostDotKeys: { [string]: { hostId: string, lastDetail: string, lastConnected: boolean } } = {}
+local liveSegTitleKeys: { [string]: { hostId: string, lastDetail: string } } = {}
+local projDragKeys: { [string]: boolean } = {}
+local lastSearchOpen = false
 local currentViewMode = "host"
 local currentSortMode = "status"
 local currentStripPrefixes = true
@@ -124,6 +191,9 @@ local hasCustomPanelHeight = false
 -- Tab drag render deferral state (UI-VM local so background polls cannot destroy dragged .ho-child DOM mid-drag)
 local tabDragPressed = false
 local tabDragSeq = 0
+local tabDragTimerId: number? = nil
+local tabPressStartX: number? = nil
+local tabPressStartY: number? = nil
 local pendingModel: SidebarModel? = nil
 
 local function clampFtWidth(w: number): number
@@ -144,6 +214,26 @@ local function clampSbWidth(w: number): number
 		return MAX_SB_WIDTH
 	end
 	return n
+end
+
+local function projectToken(p: ProjectView): string
+	if p.id and p.id ~= "" then
+		return "id:" .. p.id
+	end
+	return "idx:" .. tostring(p.index)
+end
+
+local function makeMemberSig(items: { ProjectView }): string
+	local sorted = table.create(#items)
+	for i, p in items do
+		sorted[i] = p.index
+	end
+	table.sort(sorted)
+	local parts = table.create(#sorted)
+	for i, idx in sorted do
+		parts[i] = tostring(idx)
+	end
+	return table.concat(parts, ",")
 end
 
 local function clearList(ui: PaneUI, list: { string })
@@ -213,7 +303,9 @@ local function renderChildRow(
 	projIdx: number,
 	ci: number,
 	ch: ChildTabView,
-	isSelectedProject: boolean
+	isSelectedProject: boolean,
+	ownedChildren: { string },
+	ownedElapsed: { string }
 )
 	local cKey = keyPrefix .. "ch_" .. tostring(projIdx) .. "_" .. tostring(ch.paneId) .. "_" .. tostring(ci)
 	local icKey = cKey .. "_ic"
@@ -222,6 +314,7 @@ local function renderChildRow(
 	local stKey = cKey .. "_st"
 
 	childByKey[cKey] = { projIdx = projIdx, ch = ch, draggable = isSelectedProject }
+	table.insert(ownedChildren, cKey)
 
 	local tip = if ch.fullLabel and ch.fullLabel ~= "" then ch.fullLabel else ch.label
 	local tipParts = { tip }
@@ -232,14 +325,18 @@ local function renderChildRow(
 	elseif ch.done then
 		table.insert(tipParts, "Done")
 	end
-	if ch.elapsed and ch.elapsed ~= "" then
-		table.insert(tipParts, ch.elapsed)
-	end
+	local tipBase = table.concat(tipParts, " · ")
+	local fullTip = if ch.elapsed and ch.elapsed ~= "" then (tipBase .. " · " .. ch.elapsed) else tipBase
 
 	ui.el(cKey, parentKey, "div")
-	ui.classes(cKey, if ch.focused then "ho-child ho-child-on" else "ho-child")
+	local chCls = if ch.focused then "ho-child ho-child-on" else "ho-child"
+	-- Mark ho-is-split only on draggable (selected project) rows so unselected splits never reserve top-bar detach space
+	if ch.isSplit and isSelectedProject then
+		chCls = chCls .. " ho-is-split"
+	end
+	ui.classes(cKey, chCls)
 	ui.attr(cKey, "role", "button")
-	ui.attr(cKey, "title", table.concat(tipParts, " · "))
+	ui.attr(cKey, "title", fullTip)
 	ui.bind(cKey, "click")
 	ui.bind(cKey, "contextmenu")
 	if isSelectedProject then
@@ -265,10 +362,13 @@ local function renderChildRow(
 	ui.classes(nmKey, if ch.focused then "ho-child-name ho-child-name-on" else "ho-child-name")
 	ui.text(nmKey, ch.label)
 
-	if ch.elapsed and ch.elapsed ~= "" and (ch.state == "working" or ch.state == "waiting" or ch.done) then
+	if ch.state == "working" or ch.state == "waiting" or ch.done then
+		local txt = ch.elapsed or ""
 		ui.el(elKey, cKey, "span")
 		ui.classes(elKey, "ho-elapsed")
-		ui.text(elKey, ch.elapsed)
+		ui.text(elKey, txt)
+		liveElapsedKeys[elKey] = { projIdx = projIdx, paneId = ch.paneId, lastText = txt, tipBase = tipBase, rowKey = cKey }
+		table.insert(ownedElapsed, elKey)
 	end
 
 	ui.el(stKey, cKey, "span")
@@ -287,7 +387,7 @@ end
 
 local function renderProject(
 	ui: PaneUI,
-	parentKey: string,
+	slotKey: string,
 	p: ProjectView,
 	keyPrefix: string,
 	showHostTag: boolean,
@@ -299,9 +399,18 @@ local function renderProject(
 	local nmKey = rowKey .. "_nm"
 	local plusKey = keyPrefix .. "plus_" .. tostring(p.index)
 	local colorAttr = if p.color ~= "" then p.color else "slate"
+	local ownedChildren: { string } = {}
+	local ownedElapsed: { string } = {}
+	local ownedDrag: { string } = {}
+	slotOwnedChildren[slotKey] = ownedChildren
+	slotOwnedElapsed[slotKey] = ownedElapsed
+	slotOwnedDrag[slotKey] = ownedDrag
 
 	if isOpen then
 		local cardKey = keyPrefix .. "card_" .. tostring(p.index)
+		local hasChildren = #p.children > 0
+		local isFolded = (p.collapsed == true) and hasChildren
+		slotRootNodes[slotKey] = cardKey
 		local cardCls = "ho-proj-card"
 		if p.selected then
 			cardCls = cardCls .. " ho-proj-card-sel"
@@ -311,7 +420,10 @@ local function renderProject(
 		elseif p.state == "waiting" then
 			cardCls = cardCls .. " ho-proj-card-wait"
 		end
-		ui.el(cardKey, parentKey, "div")
+		if isFolded then
+			cardCls = cardCls .. " ho-proj-card-fold"
+		end
+		ui.el(cardKey, slotKey, "div")
 		ui.classes(cardKey, cardCls)
 		ui.attr(cardKey, "data-color", colorAttr)
 
@@ -322,7 +434,23 @@ local function renderProject(
 		ui.bind(rowKey, "click")
 		ui.bind(rowKey, "contextmenu")
 		if enableDrag and keyPrefix == "" then
-			ui.drag(rowKey, "proj:" .. tostring(p.index), { threshold = 6, axis = "y" })
+			ui.drag(rowKey, "proj:" .. projectToken(p), { threshold = 6, axis = "y" })
+			ui.bind(rowKey, "pointerdown")
+			ui.bind(rowKey, "pointerup")
+			ui.bind(rowKey, "pointercancel")
+			projDragKeys[rowKey] = true
+			table.insert(ownedDrag, rowKey)
+		end
+
+		if hasChildren then
+			local pfoldKey = keyPrefix .. "pfold_" .. tostring(p.index)
+			ui.el(pfoldKey, rowKey, "span")
+			ui.classes(pfoldKey, "ho-pfold")
+			ui.attr(pfoldKey, "role", "button")
+			ui.attr(pfoldKey, "title", if isFolded then ("Expand " .. tostring(#p.children) .. " tabs") else ("Collapse " .. tostring(#p.children) .. " tabs"))
+			ui.attr(pfoldKey, "aria-label", if isFolded then ("Expand " .. p.name) else ("Collapse " .. p.name))
+			ui.icon(pfoldKey, if isFolded then "chev-r" else "chev")
+			ui.bind(pfoldKey, "click")
 		end
 
 		ui.el(avKey, rowKey, "span")
@@ -363,14 +491,24 @@ local function renderProject(
 			ui.icon(pnKey, "pin")
 		end
 
-		if #p.children == 0 then
+		if isFolded then
+			local cntKey = rowKey .. "_pcnt"
+			ui.el(cntKey, rowKey, "span")
+			ui.classes(cntKey, "ho-pcount")
+			ui.text(cntKey, tostring(#p.children))
+		end
+
+		if (not hasChildren) or isFolded then
 			local stKey = rowKey .. "_st"
 			ui.el(stKey, rowKey, "span")
 			if p.state == "waiting" then
 				ui.classes(stKey, "ho-need")
 				ui.text(stKey, "Needs you")
 			elseif p.state == "working" then
-				ui.classes(stKey, "ho-ring-work")
+				ui.classes(stKey, if isFolded then "ho-ring-work ho-ring-sm" else "ho-ring-work")
+			elseif isFolded and p.hasDone then
+				ui.classes(stKey, "ho-done")
+				ui.text(stKey, "Done")
 			else
 				ui.classes(stKey, "ho-dot-ok")
 			end
@@ -383,23 +521,29 @@ local function renderProject(
 		ui.icon(plusKey, "plus")
 		ui.bind(plusKey, "click")
 
-		if #p.children > 0 then
+		if hasChildren and not isFolded then
 			local treeKey = cardKey .. "_tree"
 			ui.el(treeKey, cardKey, "div")
 			ui.classes(treeKey, "ho-tree")
 			for ci, ch in p.children do
-				renderChildRow(ui, treeKey, keyPrefix, p.index, ci, ch, p.selected)
+				renderChildRow(ui, treeKey, keyPrefix, p.index, ci, ch, p.selected, ownedChildren, ownedElapsed)
 			end
 		end
 	else
-		ui.el(rowKey, parentKey, "div")
+		slotRootNodes[slotKey] = rowKey
+		ui.el(rowKey, slotKey, "div")
 		ui.classes(rowKey, "ho-proj-sleep")
 		ui.attr(rowKey, "role", "button")
 		ui.attr(rowKey, "title", p.host .. " · " .. p.shortPath)
 		ui.bind(rowKey, "click")
 		ui.bind(rowKey, "contextmenu")
 		if enableDrag and keyPrefix == "" then
-			ui.drag(rowKey, "proj:" .. tostring(p.index), { threshold = 6, axis = "y" })
+			ui.drag(rowKey, "proj:" .. projectToken(p), { threshold = 6, axis = "y" })
+			ui.bind(rowKey, "pointerdown")
+			ui.bind(rowKey, "pointerup")
+			ui.bind(rowKey, "pointercancel")
+			projDragKeys[rowKey] = true
+			table.insert(ownedDrag, rowKey)
 		end
 
 		ui.el(avKey, rowKey, "span")
@@ -472,6 +616,119 @@ local function sortProjects(list: { ProjectView })
 	end)
 end
 
+local function clearSlot(ui: PaneUI, slotKey: string)
+	lastProjectSigs[slotKey] = ""
+	local rootNode = slotRootNodes[slotKey]
+	if rootNode then
+		ui.remove(rootNode)
+		slotRootNodes[slotKey] = nil
+	end
+	local oc = slotOwnedChildren[slotKey]
+	if oc then
+		for _, k in oc do
+			childByKey[k] = nil
+		end
+		slotOwnedChildren[slotKey] = nil
+	end
+	local oe = slotOwnedElapsed[slotKey]
+	if oe then
+		for _, k in oe do
+			liveElapsedKeys[k] = nil
+		end
+		slotOwnedElapsed[slotKey] = nil
+	end
+	local od = slotOwnedDrag[slotKey]
+	if od then
+		for _, k in od do
+			projDragKeys[k] = nil
+		end
+		slotOwnedDrag[slotKey] = nil
+	end
+end
+
+local function buildProjectSig(p: ProjectView, meta: SlotMeta): string
+	local parts = {
+		tostring(p.index),
+		p.id,
+		p.name,
+		p.avatar,
+		p.color,
+		p.host,
+		p.groupId,
+		if p.pinned then "1" else "0",
+		if p.collapsed then "1" else "0",
+		p.shortPath,
+		p.branch or "",
+		if p.selected then "1" else "0",
+		p.state,
+		if p.hasDone then "1" else "0",
+		if meta.showHostTag then "1" else "0",
+		if meta.enableDrag then "1" else "0",
+	}
+	for _, ch in p.children do
+		-- Omit volatile ch.elapsed string (patched in place via ui.text + title)
+		table.insert(parts, table.concat({
+			"C",
+			tostring(ch.tabId),
+			tostring(ch.paneId),
+			ch.label,
+			ch.fullLabel or "",
+			ch.kind,
+			ch.state,
+			if ch.focused then "1" else "0",
+			if ch.done then "1" else "0",
+			if ch.isRenamed then "1" else "0",
+			if ch.isSplit then "1" else "0",
+		}, "\2"))
+	end
+	return table.concat(parts, "\1")
+end
+
+local function rebuildProjectSlot(ui: PaneUI, slotKey: string, p: ProjectView, meta: SlotMeta)
+	local pSig = buildProjectSig(p, meta)
+	if lastProjectSigs[slotKey] == pSig then
+		return
+	end
+	clearSlot(ui, slotKey)
+	renderProject(ui, slotKey, p, meta.prefix, meta.showHostTag, meta.enableDrag)
+	lastProjectSigs[slotKey] = pSig
+end
+
+local function patchSectionBadge(ui: PaneUI, meta: SectionMeta, items: { ProjectView })
+	local waitingHere = 0
+	local workingHere = 0
+	for _, p in items do
+		if p.state == "waiting" then
+			waitingHere += 1
+		elseif p.state == "working" then
+			workingHere += 1
+		end
+	end
+	local bSig = tostring(waitingHere) .. ":" .. tostring(workingHere) .. ":" .. tostring(#items)
+	if sectionBadgeSigs[meta.secKey] == bSig then
+		return
+	end
+	sectionBadgeSigs[meta.secKey] = ""
+	local barKey = "mbar_" .. meta.secKey
+	local bdgKey = barKey .. "_bdg"
+	local wnKey = barKey .. "_wn"
+	local wkKey = barKey .. "_wk"
+	ui.remove(wnKey)
+	ui.remove(wkKey)
+	if waitingHere > 0 then
+		ui.el(wnKey, bdgKey, "span")
+		ui.classes(wnKey, "ho-sbadge-warn")
+		ui.text(wnKey, tostring(waitingHere))
+	elseif workingHere > 0 then
+		ui.el(wkKey, bdgKey, "span")
+		ui.classes(wkKey, "ho-ring-work ho-ring-sm")
+	end
+	if meta.kind ~= "pinned" then
+		ui.text(barKey .. "_cnt", tostring(#items))
+	end
+	sectionBadgeSigs[meta.secKey] = bSig
+end
+
 local function renderSection(
 	ui: PaneUI,
 	secKey: string,
@@ -497,15 +754,19 @@ local function renderSection(
 		ui.classes(ruleKey, "ho-srule")
 	end
 
-	local waitingHere = 0
-	local workingHere = 0
+	local itemIndices: { number } = {}
 	for _, p in items do
-		if p.state == "waiting" then
-			waitingHere += 1
-		elseif p.state == "working" then
-			workingHere += 1
-		end
+		table.insert(itemIndices, p.index)
 	end
+	local secMeta: SectionMeta = {
+		kind = opts.kind,
+		secKey = secKey,
+		wrapKey = "sec_" .. secKey,
+		prefix = if opts.kind == "pinned" then "pin_" else "",
+		hostId = opts.hostId,
+		itemIndices = itemIndices,
+	}
+	sectionMetas[secKey] = secMeta
 
 	local barKey = "mbar_" .. secKey
 	local mainKey = if opts.kind == "pinned" then barKey else (barKey .. "_main")
@@ -549,16 +810,10 @@ local function renderSection(
 	ui.classes(nmKey, if opts.kind == "pinned" then "ho-eyebrow" else "ho-sname")
 	ui.text(nmKey, title)
 
-	if waitingHere > 0 then
-		local wnKey = barKey .. "_wn"
-		ui.el(wnKey, bodyParent, "span")
-		ui.classes(wnKey, "ho-sbadge-warn")
-		ui.text(wnKey, tostring(waitingHere))
-	elseif workingHere > 0 then
-		local wkKey = barKey .. "_wk"
-		ui.el(wkKey, bodyParent, "span")
-		ui.classes(wkKey, "ho-ring-work ho-ring-sm")
-	end
+	-- Dedicated badge container keeps DOM order stable during in-place updates
+	local bdgKey = barKey .. "_bdg"
+	ui.el(bdgKey, bodyParent, "span")
+	ui.classes(bdgKey, "ho-sbar-bdg")
 
 	if opts.kind ~= "pinned" then
 		local cntKey = barKey .. "_cnt"
@@ -567,17 +822,26 @@ local function renderSection(
 		ui.text(cntKey, tostring(#items))
 	end
 
+	patchSectionBadge(ui, secMeta, items)
+
 	if opts.kind == "host" and opts.hostId ~= "local" then
-		if type(opts.rttMs) == "number" then
+		if type(opts.rttMs) == "number" and opts.hostId then
 			local rttKey = barKey .. "_rtt"
+			local txt = tostring(opts.rttMs) .. "ms"
 			ui.el(rttKey, bodyParent, "span")
 			ui.classes(rttKey, "ho-rtt")
-			ui.text(rttKey, tostring(opts.rttMs) .. "ms")
+			ui.text(rttKey, txt)
+			liveRttKeys[rttKey] = { hostId = opts.hostId, lastText = txt }
 		end
 		local dotKey = barKey .. "_conn"
+		local isConn = opts.connected == true
+		local detail = opts.hostDetail or (if isConn then "Connected" else "SSH fallback")
 		ui.el(dotKey, bodyParent, "span")
-		ui.classes(dotKey, if opts.connected then "ho-cd-on" else "ho-cd-off")
-		ui.attr(dotKey, "title", opts.hostDetail or (if opts.connected then "Connected" else "SSH fallback"))
+		ui.classes(dotKey, if isConn then "ho-cd-on" else "ho-cd-off")
+		ui.attr(dotKey, "title", detail)
+		if opts.hostId then
+			liveHostDotKeys[dotKey] = { hostId = opts.hostId, lastDetail = detail, lastConnected = isConn }
+		end
 	end
 
 	if opts.kind == "group" and opts.groupId and opts.groupId ~= "__none__" then
@@ -600,25 +864,436 @@ local function renderSection(
 			ui.classes(emKey, "ho-group-empty")
 			ui.text(emKey, if opts.kind == "group" then "Drop projects here" else "No projects")
 		else
+			local prefix = if opts.kind == "pinned" then "pin_" else ""
 			for _, p in items do
-				local prefix = if opts.kind == "pinned" then "pin_" else ""
-				renderProject(ui, grpWrap, p, prefix, opts.showHostTag, opts.enableDrag)
+				local slotKey = prefix .. "pslot_" .. tostring(p.index)
+				ui.el(slotKey, grpWrap, "div")
+				ui.classes(slotKey, "ho-pslot")
+				local meta: SlotMeta = {
+					projIdx = p.index,
+					prefix = prefix,
+					showHostTag = opts.showHostTag,
+					enableDrag = opts.enableDrag,
+				}
+				slotMetas[slotKey] = meta
+				rebuildProjectSlot(ui, slotKey, p, meta)
 			end
 		end
 	end
 end
 
-local function render(ui: PaneUI, model: SidebarModel)
-	table.clear(projectIndexMap)
-	table.clear(childByKey)
-	table.clear(groupById)
-	for _, p in model.projects do
-		projectIndexMap[p.index] = p
+local function buildSegSig(model: SidebarModel): string
+	local parts = { model.scope }
+	for _, h in model.hosts do
+		table.insert(parts, h.id)
+		table.insert(parts, h.label)
+		table.insert(parts, if h.connected then "1" else "0")
+	end
+	return table.concat(parts, "\1")
+end
+
+local function buildLayoutSig(
+	model: SidebarModel,
+	activeQuery: string,
+	sectionPlans: { { sig: string } }
+): string
+	local parts = {
+		if model.panelCollapsed then "1" else "0",
+		if model.activeOnly then "1" else "0",
+		if model.stripPrefixes ~= false then "1" else "0",
+		model.sortMode or "status",
+		activeQuery,
+		model.scope,
+		model.viewMode,
+	}
+	local ck = {}
+	for k, v in model.collapsed do
+		if v then
+			table.insert(ck, k)
+		end
+	end
+	table.sort(ck)
+	table.insert(parts, table.concat(ck, ","))
+	for _, h in model.hosts do
+		-- Omit volatile rttMs/detail (patched in place via ui.text/ui.attr)
+		local hasRtt = if type(h.rttMs) == "number" then "1" else "0"
+		table.insert(parts, "H:" .. h.id .. ":" .. h.label .. ":" .. (if h.connected then "1" else "0") .. ":" .. hasRtt)
 	end
 	for _, g in model.groups do
-		groupById[g.id] = g
+		table.insert(parts, "G:" .. g.id .. ":" .. tostring(g.index) .. ":" .. g.name .. ":" .. g.color)
 	end
-	totalGroups = #model.groups
+	for _, sp in sectionPlans do
+		table.insert(parts, sp.sig)
+	end
+	return table.concat(parts, "\1")
+end
+
+local function patchLiveMetrics(ui: PaneUI, model: SidebarModel)
+	if model.panelCollapsed then
+		return
+	end
+	local elByProjPane: { [string]: string } = {}
+	for _, p in model.projects do
+		for _, ch in p.children do
+			if ch.state == "working" or ch.state == "waiting" or ch.done then
+				elByProjPane[tostring(p.index) .. ":" .. tostring(ch.paneId)] = ch.elapsed or ""
+			end
+		end
+	end
+	for elKey, meta in liveElapsedKeys do
+		local nextTxt = elByProjPane[tostring(meta.projIdx) .. ":" .. tostring(meta.paneId)]
+		if nextTxt ~= nil and nextTxt ~= meta.lastText then
+			meta.lastText = nextTxt
+			ui.text(elKey, nextTxt)
+			ui.attr(meta.rowKey, "title", if nextTxt ~= "" then (meta.tipBase .. " · " .. nextTxt) else meta.tipBase)
+		end
+	end
+	local rttByHost: { [string]: string } = {}
+	local hostById: { [string]: HostView } = {}
+	for _, h in model.hosts do
+		hostById[h.id] = h
+		if type(h.rttMs) == "number" then
+			rttByHost[h.id] = tostring(h.rttMs) .. "ms"
+		end
+	end
+	for rttKey, meta in liveRttKeys do
+		local nextTxt = rttByHost[meta.hostId]
+		if nextTxt ~= nil and nextTxt ~= meta.lastText then
+			meta.lastText = nextTxt
+			ui.text(rttKey, nextTxt)
+		end
+	end
+	for dotKey, meta in liveHostDotKeys do
+		local h = hostById[meta.hostId]
+		if h then
+			local isConn = h.connected == true
+			local nextDetail = h.detail or (if isConn then "Connected" else "SSH fallback")
+			if nextDetail ~= meta.lastDetail then
+				meta.lastDetail = nextDetail
+				ui.attr(dotKey, "title", nextDetail)
+			end
+			if isConn ~= meta.lastConnected then
+				meta.lastConnected = isConn
+				ui.classes(dotKey, if isConn then "ho-cd-on" else "ho-cd-off")
+			end
+		end
+	end
+	for sKey, meta in liveSegTitleKeys do
+		local h = hostById[meta.hostId]
+		if h then
+			local nextDetail = h.detail or ""
+			if nextDetail ~= meta.lastDetail then
+				meta.lastDetail = nextDetail
+				ui.attr(sKey, "title", nextDetail)
+			end
+		end
+	end
+end
+
+local function buildSingleTopTabSig(tab: TopTabView, canDragTop: boolean): string
+	return table.concat({
+		tostring(tab.id),
+		tostring(tab.position),
+		tostring(tab.paneId),
+		tostring(tab.paneCount),
+		tab.label,
+		tab.fullLabel or "",
+		tab.kind,
+		tab.state,
+		if tab.shown then "1" else "0",
+		if tab.done then "1" else "0",
+		if tab.isRenamed then "1" else "0",
+		if canDragTop then "1" else "0",
+	}, "\2")
+end
+
+local function applyTopTabContent(ui: PaneUI, tKey: string, tab: TopTabView, canDragTop: boolean, refreshDrag: boolean)
+	local icWrapKey = tKey .. "_icw"
+	local icKey = tKey .. "_ic"
+	local nmKey = tKey .. "_nm"
+	local cntKey = tKey .. "_cnt"
+	local isSplitTab = (tab.paneCount > 1)
+
+	local tCls = if tab.shown then "ho-ttab ho-ttab-on" else "ho-ttab"
+	if isSplitTab then
+		tCls = tCls .. " ho-is-split"
+	end
+	ui.classes(tKey, tCls)
+	ui.attr(tKey, "aria-selected", if tab.shown then "true" else "false")
+	local tip = if tab.fullLabel and tab.fullLabel ~= "" then tab.fullLabel else tab.label
+	if isSplitTab then
+		tip = tip .. " · Drag to bar to separate or down to re-split"
+	elseif canDragTop then
+		tip = tip .. " · Drag to reorder or pull down to split"
+	end
+	ui.attr(tKey, "title", tip)
+
+	-- Rebuild icon node inside its dedicated wrapper so icon<->dot<->ring swaps never reorder children
+	ui.remove(icKey)
+	ui.el(icKey, icWrapKey, "span")
+	if tab.state == "waiting" then
+		ui.classes(icKey, "ho-ttab-dot-wait")
+	elseif tab.state == "working" then
+		ui.classes(icKey, "ho-ring-work ho-ring-sm")
+	elseif tab.done then
+		ui.classes(icKey, "ho-ttab-dot-done")
+	elseif tab.kind == "agent" then
+		ui.classes(icKey, "ho-ttab-ic ho-child-ic-agent")
+		ui.icon(icKey, "sparkle")
+	elseif tab.kind == "term" then
+		ui.classes(icKey, "ho-ttab-ic")
+		ui.icon(icKey, "terminal")
+	else
+		ui.classes(icKey, "ho-ttab-ic")
+		ui.icon(icKey, "box")
+	end
+
+	ui.text(nmKey, tab.label)
+
+	if tab.paneCount > 1 then
+		ui.classes(cntKey, "ho-ttab-cnt")
+		ui.attr(cntKey, "title", tostring(tab.paneCount) .. " split panes")
+		ui.text(cntKey, tostring(tab.paneCount))
+	else
+		ui.classes(cntKey, "ho-ttab-cnt ho-hidden")
+	end
+
+	-- Keep drag payload paneId fresh on single-tab updates without rebuilding the whole strip
+	if refreshDrag and canDragTop then
+		ui.drag(
+			tKey,
+			"tab:top:" .. tostring(tab.position) .. ":" .. tostring(tab.paneId) .. ":" .. tostring(tab.id),
+			{ threshold = 6, axis = "both" }
+		)
+	end
+end
+
+local function renderTopTabbar(ui: PaneUI, model: SidebarModel)
+	local sess = model.activeSession
+	if not sess then
+		if topOrderSig ~= "none" then
+			table.clear(topTabByKey)
+			table.clear(topTabNodes)
+			table.clear(topTabSigs)
+			clearList(ui, topNodes)
+			topOrderSig = "none"
+			lastTopSessSig = ""
+			lastShownTabId = nil
+			lastHasAnySplit = false
+		end
+		ui.classes("tbar", "ho-tbar ho-hidden")
+		return
+	end
+	ui.classes("tbar", "ho-tbar")
+
+	-- Re-scroll active tab into view when the 116px split-detach slot appears or disappears
+	local hasAnySplit = false
+	for _, tab in sess.tabs do
+		if tab.paneCount > 1 then
+			hasAnySplit = true
+			break
+		end
+	end
+	if not hasAnySplit then
+		for _, p in model.projects do
+			if p.selected then
+				for _, ch in p.children do
+					if ch.isSplit then
+						hasAnySplit = true
+						break
+					end
+				end
+				break
+			end
+		end
+	end
+	if hasAnySplit ~= lastHasAnySplit then
+		lastHasAnySplit = hasAnySplit
+		lastShownTabId = nil
+	end
+
+	-- Session pill (persistent nodes; patch only when id/name/color change)
+	local sessSig = tostring(sess.id) .. "\1" .. sess.name .. "\1" .. sess.color
+	if sessSig ~= lastTopSessSig then
+		lastTopSessSig = ""
+		ui.attr("tbar_sess_dot", "data-color", if sess.color ~= "" then sess.color else "slate")
+		ui.text("tbar_sess_nm", sess.name)
+		lastTopSessSig = sessSig
+	end
+
+	-- Order/drag-capability signature keeps persistent tbar_tabs (and scrollLeft) intact across updates;
+	-- paneId is excluded so inner split-pane focus changes only update that single tab's drag payload.
+	local orderParts = { tostring(sess.id) }
+	local shownTabId: number? = nil
+	for _, tab in sess.tabs do
+		local isSplitTab = (tab.paneCount > 1)
+		local canDragTop = (#sess.tabs > 1) or isSplitTab
+		table.insert(orderParts, tostring(tab.id) .. ":" .. tostring(tab.position) .. ":" .. (if canDragTop then "1" else "0"))
+		if tab.shown then
+			shownTabId = tab.id
+		end
+	end
+	local orderSig = table.concat(orderParts, ",")
+
+	if orderSig ~= topOrderSig then
+		topOrderSig = ""
+		table.clear(topTabByKey)
+		table.clear(topTabNodes)
+		table.clear(topTabSigs)
+		clearList(ui, topNodes)
+
+		for _, tab in sess.tabs do
+			local tKey = "ttab_" .. tostring(tab.position) .. "_" .. tostring(tab.id)
+			local icWrapKey = tKey .. "_icw"
+			local nmKey = tKey .. "_nm"
+			local cntKey = tKey .. "_cnt"
+			local clsKey = "tcls_" .. tostring(tab.id)
+			local isSplitTab = (tab.paneCount > 1)
+			local canDragTop = (#sess.tabs > 1) or isSplitTab
+
+			topTabByKey[tKey] = { tab = tab, draggable = canDragTop }
+			topTabNodes[tab.id] = tKey
+
+			ui.el(tKey, "tbar_tabs", "div")
+			table.insert(topNodes, tKey)
+			ui.attr(tKey, "role", "tab")
+			ui.bind(tKey, "click")
+			ui.bind(tKey, "contextmenu")
+			if canDragTop then
+				ui.bind(tKey, "pointerdown")
+				ui.bind(tKey, "pointerup")
+				ui.bind(tKey, "pointercancel")
+				ui.drag(
+					tKey,
+					"tab:top:" .. tostring(tab.position) .. ":" .. tostring(tab.paneId) .. ":" .. tostring(tab.id),
+					{ threshold = 6, axis = "both" }
+				)
+			end
+			ui.attr(tKey, "data-drop-accept", "tab:")
+			ui.bind(tKey, "drop")
+
+			ui.el(icWrapKey, tKey, "span")
+			ui.classes(icWrapKey, "ho-ttab-icw")
+
+			ui.el(nmKey, tKey, "span")
+			ui.classes(nmKey, "ho-ttab-nm")
+
+			ui.el(cntKey, tKey, "span")
+			ui.classes(cntKey, "ho-ttab-cnt ho-hidden")
+
+			ui.el(clsKey, tKey, "span")
+			ui.classes(clsKey, "ho-ttab-x")
+			ui.attr(clsKey, "role", "button")
+			ui.attr(clsKey, "aria-label", "Close tab")
+			ui.icon(clsKey, "x")
+			ui.bind(clsKey, "click")
+
+			local tSig = buildSingleTopTabSig(tab, canDragTop)
+			topTabSigs[tab.id] = ""
+			applyTopTabContent(ui, tKey, tab, canDragTop, false)
+			topTabSigs[tab.id] = tSig
+		end
+		topOrderSig = orderSig
+		-- Force scroll_into_view after rebuilding the strip
+		lastShownTabId = nil
+	else
+		for _, tab in sess.tabs do
+			local tKey = topTabNodes[tab.id]
+			if tKey then
+				local isSplitTab = (tab.paneCount > 1)
+				local canDragTop = (#sess.tabs > 1) or isSplitTab
+				topTabByKey[tKey] = { tab = tab, draggable = canDragTop }
+				local tSig = buildSingleTopTabSig(tab, canDragTop)
+				if tSig ~= topTabSigs[tab.id] then
+					topTabSigs[tab.id] = ""
+					applyTopTabContent(ui, tKey, tab, canDragTop, true)
+					topTabSigs[tab.id] = tSig
+				end
+			end
+		end
+	end
+
+	if shownTabId ~= nil and shownTabId ~= lastShownTabId and topTabNodes[shownTabId] then
+		lastShownTabId = shownTabId
+		ui.scroll_into_view(topTabNodes[shownTabId], "nearest")
+	end
+end
+
+local function renderFooter(
+	ui: PaneUI,
+	model: SidebarModel,
+	activeQuery: string,
+	filteredCount: number,
+	effectiveGroupView: boolean
+)
+	local footSig = table.concat({
+		tostring(model.openCount),
+		tostring(model.workingCount),
+		tostring(model.waitingCount),
+		tostring(model.doneCount or 0),
+		tostring(model.totalCount),
+		tostring(#model.hosts),
+		tostring(filteredCount),
+		model.scope,
+		if activeQuery ~= "" then "1" else "0",
+		if model.activeOnly then "1" else "0",
+		if effectiveGroupView then "1" else "0",
+	}, "\1")
+	if footSig == lastFootSig then
+		return
+	end
+	lastFootSig = ""
+	ui.remove("ft_stat")
+	ui.remove("ft_warn")
+	ui.remove("ft_mode")
+
+	ui.el("ft_stat", "foot", "span")
+	ui.classes("ft_stat", "ho-foot-stat")
+	if model.openCount > 0 then
+		local parts = { tostring(model.openCount) .. " open" }
+		if model.workingCount > 0 then
+			table.insert(parts, tostring(model.workingCount) .. " working")
+		end
+		ui.text("ft_stat", table.concat(parts, " · "))
+	elseif model.scope ~= "all" or activeQuery ~= "" or model.activeOnly then
+		ui.text("ft_stat", tostring(filteredCount) .. " of " .. tostring(model.totalCount) .. " projects")
+	else
+		ui.text("ft_stat", tostring(model.totalCount) .. " projects · " .. tostring(#model.hosts) .. " hosts")
+	end
+
+	local doneCnt = model.doneCount or 0
+	if model.waitingCount > 0 then
+		ui.el("ft_warn", "foot", "span")
+		ui.classes("ft_warn", "ho-foot-warn ho-foot-warn-btn")
+		ui.attr("ft_warn", "role", "button")
+		ui.attr("ft_warn", "title", "Jump to next agent needing attention (Alt+Shift+N)")
+		local label = tostring(model.waitingCount) .. " need you"
+		if doneCnt > 0 then
+			label = label .. " · " .. tostring(doneCnt) .. " done"
+		end
+		ui.text("ft_warn", label)
+		ui.bind("ft_warn", "click")
+	elseif doneCnt > 0 then
+		ui.el("ft_warn", "foot", "span")
+		ui.classes("ft_warn", "ho-foot-done ho-foot-warn-btn")
+		ui.attr("ft_warn", "role", "button")
+		ui.attr("ft_warn", "title", "Jump to unread completed tab (Alt+Shift+N)")
+		ui.text("ft_warn", tostring(doneCnt) .. " done")
+		ui.bind("ft_warn", "click")
+	end
+
+	ui.el("ft_mode", "foot", "span")
+	ui.classes("ft_mode", "ho-foot-mode")
+	ui.attr("ft_mode", "role", "button")
+	ui.text("ft_mode", if effectiveGroupView then "By group" else (if model.scope == "all" then "By host" else "Flat"))
+	ui.bind("ft_mode", "click")
+
+	lastFootSig = footSig
+end
+
+local function render(ui: PaneUI, model: SidebarModel)
+	lastModel = model
+	renderTopTabbar(ui, model)
 	currentViewMode = model.viewMode
 	currentSortMode = if model.sortMode == "manual" then "manual" else "status"
 	currentStripPrefixes = (model.stripPrefixes ~= false)
@@ -661,8 +1336,6 @@ local function render(ui: PaneUI, model: SidebarModel)
 	end
 
 	-- Header icon buttons state
-	local hasQuery = model.searchQuery ~= ""
-	ui.classes("btn_search", if (model.searchOpen or hasQuery) then "ho-icbtn ho-icbtn-on" else "ho-icbtn")
 	ui.classes(
 		"btn_active",
 		if model.activeOnly
@@ -675,47 +1348,64 @@ local function render(ui: PaneUI, model: SidebarModel)
 		if model.waitingCount > 0 then "ho-icbtn-badge" else "ho-icbtn-badge ho-hidden"
 	)
 
-	-- Inline search bar sync (avoid clobbering active typing)
-	if model.searchQuery ~= localSearchText then
-		localSearchText = model.searchQuery
-		ui.field("search_input", model.searchQuery)
+	-- Inline search bar sync (keep localSearchText authoritative while typing)
+	local activeQuery = localSearchText
+	if not model.searchOpen and model.searchQuery == "" and localSearchText ~= "" then
+		localSearchText = ""
+		activeQuery = ""
+		ui.field("search_input", "")
 	end
+	local hasQuery = (activeQuery ~= "")
+	ui.classes("btn_search", if (model.searchOpen or hasQuery) then "ho-icbtn ho-icbtn-on" else "ho-icbtn")
 	ui.classes("search_clear", if hasQuery then "ho-search-clear" else "ho-search-clear ho-hidden")
-
-	-- Segmented host scope control
-	clearList(ui, segNodes)
-	local segs: { { id: string, label: string, showDot: boolean, connected: boolean, detail: string? } } = {
-		{ id = "all", label = "All", showDot = false, connected = true, detail = "All hosts" },
-	}
-	for _, h in model.hosts do
-		table.insert(segs, {
-			id = h.id,
-			label = h.label,
-			showDot = (h.id ~= "local"),
-			connected = h.connected,
-			detail = h.detail,
-		})
+	if model.searchOpen and not lastSearchOpen and not model.panelCollapsed then
+		ui.focus("search_input")
 	end
-	for _, s in segs do
-		local sKey = "seg:" .. s.id
-		addSegNode(ui, sKey, "seg_track", "div")
-		ui.classes(sKey, if model.scope == s.id then "ho-seg ho-seg-on" else "ho-seg")
-		ui.attr(sKey, "role", "button")
-		if s.detail and s.detail ~= "" then
-			ui.attr(sKey, "title", s.detail)
-		end
-		ui.bind(sKey, "click")
+	lastSearchOpen = model.searchOpen and not model.panelCollapsed
 
-		if s.showDot then
-			local dKey = sKey .. "_dot"
-			ui.el(dKey, sKey, "span")
-			ui.classes(dKey, if s.connected then "ho-seg-dot ho-seg-dot-on" else "ho-seg-dot")
+	-- Segmented host scope control (rebuild only when scope/hosts change)
+	local segSig = buildSegSig(model)
+	if segSig ~= lastSegSig then
+		lastSegSig = ""
+		table.clear(liveSegTitleKeys)
+		clearList(ui, segNodes)
+		local segs: { { id: string, label: string, showDot: boolean, connected: boolean, detail: string? } } = {
+			{ id = "all", label = "All", showDot = false, connected = true, detail = "All hosts" },
+		}
+		for _, h in model.hosts do
+			table.insert(segs, {
+				id = h.id,
+				label = h.label,
+				showDot = (h.id ~= "local"),
+				connected = h.connected,
+				detail = h.detail,
+			})
 		end
+		for _, s in segs do
+			local sKey = "seg:" .. s.id
+			addSegNode(ui, sKey, "seg_track", "div")
+			ui.classes(sKey, if model.scope == s.id then "ho-seg ho-seg-on" else "ho-seg")
+			ui.attr(sKey, "role", "button")
+			if s.detail and s.detail ~= "" then
+				ui.attr(sKey, "title", s.detail)
+			end
+			if s.id ~= "all" then
+				liveSegTitleKeys[sKey] = { hostId = s.id, lastDetail = s.detail or "" }
+			end
+			ui.bind(sKey, "click")
 
-		local lKey = sKey .. "_lbl"
-		ui.el(lKey, sKey, "span")
-		ui.classes(lKey, "ho-seg-lbl")
-		ui.text(lKey, s.label)
+			if s.showDot then
+				local dKey = sKey .. "_dot"
+				ui.el(dKey, sKey, "span")
+				ui.classes(dKey, if s.connected then "ho-seg-dot ho-seg-dot-on" else "ho-seg-dot")
+			end
+
+			local lKey = sKey .. "_lbl"
+			ui.el(lKey, sKey, "span")
+			ui.classes(lKey, "ho-seg-lbl")
+			ui.text(lKey, s.label)
+		end
+		lastSegSig = segSig
 	end
 
 	-- View mode button beside segmented track: works consistently across All / Local / Remote!
@@ -731,17 +1421,47 @@ local function render(ui: PaneUI, model: SidebarModel)
 			else "Viewing " .. altViewLabel .. " (click for By group)"
 	)
 
-	clearList(ui, dynamicNodes)
-	ui.remove("ft_stat")
-	ui.remove("ft_warn")
-	ui.remove("ft_mode")
+	-- Always refresh lookup maps for context menus even on incremental updates
+	local projByIdx: { [number]: ProjectView } = {}
+	table.clear(projectIndexMap)
+	table.clear(groupById)
+	for _, p in model.projects do
+		projectIndexMap[p.index] = p
+		projByIdx[p.index] = p
+	end
+	for _, g in model.groups do
+		groupById[g.id] = g
+	end
+	totalGroups = #model.groups
 
 	if model.panelCollapsed then
+		if lastLayoutSig ~= "collapsed" then
+			lastLayoutSig = ""
+			table.clear(childByKey)
+			table.clear(liveElapsedKeys)
+			table.clear(liveRttKeys)
+			table.clear(liveHostDotKeys)
+			table.clear(projDragKeys)
+			table.clear(lastProjectSigs)
+			table.clear(slotMetas)
+			table.clear(slotRootNodes)
+			table.clear(slotOwnedChildren)
+			table.clear(slotOwnedElapsed)
+			table.clear(slotOwnedDrag)
+			table.clear(sectionMetas)
+			table.clear(sectionBadgeSigs)
+			clearList(ui, dynamicNodes)
+			lastFootSig = ""
+			ui.remove("ft_stat")
+			ui.remove("ft_warn")
+			ui.remove("ft_mode")
+			lastLayoutSig = "collapsed"
+		end
 		return
 	end
 
-	-- Filter projects by scope, activeOnly, and search query
-	local qLower = model.searchQuery:lower()
+	-- Compute ordered section plan first so layoutSig detects any membership/order change
+	local qLower = activeQuery:lower()
 	local filtered: { ProjectView } = {}
 	local pinnedItems: { ProjectView } = {}
 	for _, p in model.projects do
@@ -754,11 +1474,34 @@ local function render(ui: PaneUI, model: SidebarModel)
 		end
 	end
 
+	type SectionPlan = {
+		sig: string,
+		kind: "host" | "group" | "pinned" | "empty" | "flat",
+		secKey: string,
+		title: string,
+		items: { ProjectView },
+		collapsed: boolean,
+		hostId: string?,
+		hostDetail: string?,
+		rttMs: number?,
+		groupId: string?,
+		color: string?,
+		connected: boolean?,
+		showHostTag: boolean,
+		withDivider: boolean,
+		enableDrag: boolean,
+	}
+	local plans: { SectionPlan } = {}
 	local hasDivider = false
 	if #pinnedItems > 0 and qLower == "" then
 		sortProjects(pinnedItems)
-		renderSection(ui, "pinned", "Pinned", pinnedItems, false, {
+		table.insert(plans, {
+			sig = "pinned:" .. makeMemberSig(pinnedItems),
 			kind = "pinned",
+			secKey = "pinned",
+			title = "Pinned",
+			items = pinnedItems,
+			collapsed = false,
 			showHostTag = (model.scope == "all"),
 			withDivider = false,
 			enableDrag = false,
@@ -767,11 +1510,19 @@ local function render(ui: PaneUI, model: SidebarModel)
 	end
 
 	if #filtered == 0 and (model.activeOnly or qLower ~= "") then
-		addDynamic(ui, "empty_msg", "scroll", "div")
-		ui.classes("empty_msg", "ho-empty")
-		ui.text("empty_msg", if model.activeOnly then "No active projects in this view" else "No matching projects")
+		local emptyText = if model.activeOnly then "No active projects in this view" else "No matching projects"
+		table.insert(plans, {
+			sig = "empty:" .. emptyText,
+			kind = "empty",
+			secKey = "empty",
+			title = emptyText,
+			items = {},
+			collapsed = false,
+			showHostTag = false,
+			withDivider = false,
+			enableDrag = false,
+		})
 	elseif effectiveGroupView then
-		-- Custom collapsible groups!
 		local byGroup: { [string]: { ProjectView } } = {}
 		local ungrouped: { ProjectView } = {}
 		for _, g in model.groups do
@@ -792,8 +1543,14 @@ local function render(ui: PaneUI, model: SidebarModel)
 			if #items > 0 or not hideEmpty then
 				sortProjects(items)
 				local sKey = "grp:" .. g.id
-				renderSection(ui, sKey, g.name, items, model.collapsed[sKey] == true, {
+				local isCol = model.collapsed[sKey] == true
+				table.insert(plans, {
+					sig = "sec:" .. sKey .. ":" .. (if isCol then "c" else "o") .. ":" .. makeMemberSig(items),
 					kind = "group",
+					secKey = sKey,
+					title = g.name,
+					items = items,
+					collapsed = isCol,
 					groupId = g.id,
 					color = g.color,
 					showHostTag = (model.scope == "all"),
@@ -808,8 +1565,14 @@ local function render(ui: PaneUI, model: SidebarModel)
 		if #ungrouped > 0 or not anyRendered then
 			sortProjects(ungrouped)
 			local sKey = "grp:__none__"
-			renderSection(ui, sKey, "Ungrouped", ungrouped, model.collapsed[sKey] == true, {
+			local isCol = model.collapsed[sKey] == true
+			table.insert(plans, {
+				sig = "sec:" .. sKey .. ":" .. (if isCol then "c" else "o") .. ":" .. makeMemberSig(ungrouped),
 				kind = "group",
+				secKey = sKey,
+				title = "Ungrouped",
+				items = ungrouped,
+				collapsed = isCol,
 				groupId = "__none__",
 				color = "slate",
 				showHostTag = (model.scope == "all"),
@@ -818,19 +1581,19 @@ local function render(ui: PaneUI, model: SidebarModel)
 			})
 		end
 	elseif model.scope ~= "all" then
-		-- Scoped flat list (Local or remote host with By host / Flat view)
-		if hasDivider then
-			addDynamic(ui, "rule_flat", "scroll", "div")
-			ui.classes("rule_flat", "ho-srule")
-		end
 		sortProjects(filtered)
-		addDynamic(ui, "sec_flat", "scroll", "div")
-		ui.classes("sec_flat", "ho-group")
-		for _, p in filtered do
-			renderProject(ui, "sec_flat", p, "", false, false)
-		end
+		table.insert(plans, {
+			sig = "flat:" .. (if hasDivider then "d:" else "") .. makeMemberSig(filtered),
+			kind = "flat",
+			secKey = "flat",
+			title = "",
+			items = filtered,
+			collapsed = false,
+			showHostTag = false,
+			withDivider = hasDivider,
+			enableDrag = false,
+		})
 	else
-		-- Host sections (All + By host)
 		local byHost: { [string]: { ProjectView } } = {}
 		for _, h in model.hosts do
 			byHost[h.id] = {}
@@ -848,8 +1611,14 @@ local function render(ui: PaneUI, model: SidebarModel)
 				sortProjects(items)
 				local sKey = "host:" .. h.id
 				local title = if h.id == "local" then "This computer" else h.label
-				renderSection(ui, sKey, title, items, model.collapsed[sKey] == true, {
+				local isCol = model.collapsed[sKey] == true
+				table.insert(plans, {
+					sig = "sec:" .. sKey .. ":" .. (if isCol then "c" else "o") .. ":" .. makeMemberSig(items),
 					kind = "host",
+					secKey = sKey,
+					title = title,
+					items = items,
+					collapsed = isCol,
 					hostId = h.id,
 					hostDetail = h.detail,
 					rttMs = h.rttMs,
@@ -863,47 +1632,118 @@ local function render(ui: PaneUI, model: SidebarModel)
 		end
 	end
 
-	-- Footer status summary
-	ui.el("ft_stat", "foot", "span")
-	ui.classes("ft_stat", "ho-foot-stat")
-	if model.openCount > 0 then
-		local parts = { tostring(model.openCount) .. " open" }
-		if model.workingCount > 0 then
-			table.insert(parts, tostring(model.workingCount) .. " working")
+	local layoutSig = buildLayoutSig(model, activeQuery, plans)
+	if layoutSig ~= lastLayoutSig then
+		lastLayoutSig = ""
+		table.clear(childByKey)
+		table.clear(liveElapsedKeys)
+		table.clear(liveRttKeys)
+		table.clear(liveHostDotKeys)
+		table.clear(projDragKeys)
+		table.clear(lastProjectSigs)
+		table.clear(slotMetas)
+		table.clear(slotRootNodes)
+		table.clear(slotOwnedChildren)
+		table.clear(slotOwnedElapsed)
+		table.clear(slotOwnedDrag)
+		table.clear(sectionMetas)
+		table.clear(sectionBadgeSigs)
+		clearList(ui, dynamicNodes)
+
+		for _, pl in plans do
+			if pl.kind == "empty" then
+				addDynamic(ui, "empty_msg", "scroll", "div")
+				ui.classes("empty_msg", "ho-empty")
+				ui.text("empty_msg", pl.title)
+			elseif pl.kind == "flat" then
+				if pl.withDivider then
+					addDynamic(ui, "rule_flat", "scroll", "div")
+					ui.classes("rule_flat", "ho-srule")
+				end
+				addDynamic(ui, "sec_flat", "scroll", "div")
+				ui.classes("sec_flat", "ho-group")
+				local flatIndices: { number } = {}
+				for _, p in pl.items do
+					table.insert(flatIndices, p.index)
+					local slotKey = "pslot_" .. tostring(p.index)
+					ui.el(slotKey, "sec_flat", "div")
+					ui.classes(slotKey, "ho-pslot")
+					local meta: SlotMeta = {
+						projIdx = p.index,
+						prefix = "",
+						showHostTag = false,
+						enableDrag = false,
+					}
+					slotMetas[slotKey] = meta
+					rebuildProjectSlot(ui, slotKey, p, meta)
+				end
+				sectionMetas["flat"] = {
+					kind = "flat",
+					secKey = "flat",
+					wrapKey = "sec_flat",
+					prefix = "",
+					hostId = nil,
+					itemIndices = flatIndices,
+				}
+			else
+				renderSection(ui, pl.secKey, pl.title, pl.items, pl.collapsed, {
+					kind = pl.kind,
+					hostId = pl.hostId,
+					hostDetail = pl.hostDetail,
+					rttMs = pl.rttMs,
+					groupId = pl.groupId,
+					color = pl.color,
+					connected = pl.connected,
+					showHostTag = pl.showHostTag,
+					withDivider = pl.withDivider,
+					enableDrag = pl.enableDrag,
+				})
+			end
 		end
-		ui.text("ft_stat", table.concat(parts, " · "))
-	elseif model.scope ~= "all" or model.searchQuery ~= "" or model.activeOnly then
-		ui.text("ft_stat", tostring(#filtered) .. " of " .. tostring(model.totalCount) .. " projects")
+		lastLayoutSig = layoutSig
 	else
-		ui.text("ft_stat", tostring(model.totalCount) .. " projects · " .. tostring(#model.hosts) .. " hosts")
-	end
-
-	local doneCnt = model.doneCount or 0
-	if model.waitingCount > 0 then
-		ui.el("ft_warn", "foot", "span")
-		ui.classes("ft_warn", "ho-foot-warn ho-foot-warn-btn")
-		ui.attr("ft_warn", "role", "button")
-		ui.attr("ft_warn", "title", "Jump to next agent needing attention (Alt+Shift+N)")
-		local label = tostring(model.waitingCount) .. " need you"
-		if doneCnt > 0 then
-			label = label .. " · " .. tostring(doneCnt) .. " done"
+		-- Incremental hot path: reorder changed slots via ui.insert, update only changed cards & badges
+		for _, pl in plans do
+			local secMeta = sectionMetas[pl.secKey]
+			if secMeta then
+				if not pl.collapsed and #pl.items > 0 then
+					local changed = (#pl.items ~= #secMeta.itemIndices)
+					if not changed then
+						for i, p in pl.items do
+							if p.index ~= secMeta.itemIndices[i] then
+								changed = true
+								break
+							end
+						end
+					end
+					if changed then
+						local nextKey: string? = nil
+						local newOrder: { number } = table.create(#pl.items)
+						for i = #pl.items, 1, -1 do
+							local idx = pl.items[i].index
+							newOrder[i] = idx
+							local sKey = secMeta.prefix .. "pslot_" .. tostring(idx)
+							ui.insert(sKey, secMeta.wrapKey, nextKey)
+							nextKey = sKey
+						end
+						secMeta.itemIndices = newOrder
+					end
+				end
+				if secMeta.kind ~= "flat" then
+					patchSectionBadge(ui, secMeta, pl.items)
+				end
+			end
 		end
-		ui.text("ft_warn", label)
-		ui.bind("ft_warn", "click")
-	elseif doneCnt > 0 then
-		ui.el("ft_warn", "foot", "span")
-		ui.classes("ft_warn", "ho-foot-done ho-foot-warn-btn")
-		ui.attr("ft_warn", "role", "button")
-		ui.attr("ft_warn", "title", "Jump to unread completed tab (Alt+Shift+N)")
-		ui.text("ft_warn", tostring(doneCnt) .. " done")
-		ui.bind("ft_warn", "click")
+		for slotKey, meta in slotMetas do
+			local pv = projByIdx[meta.projIdx]
+			if pv then
+				rebuildProjectSlot(ui, slotKey, pv, meta)
+			end
+		end
 	end
 
-	ui.el("ft_mode", "foot", "span")
-	ui.classes("ft_mode", "ho-foot-mode")
-	ui.attr("ft_mode", "role", "button")
-	ui.text("ft_mode", if effectiveGroupView then "By group" else (if model.scope == "all" then "By host" else "Flat"))
-	ui.bind("ft_mode", "click")
+	patchLiveMetrics(ui, model)
+	renderFooter(ui, model, activeQuery, #filtered, effectiveGroupView)
 end
 
 local function flushPendingModel(ui: PaneUI)
@@ -914,13 +1754,22 @@ local function flushPendingModel(ui: PaneUI)
 	end
 end
 
+local function cancelTabDragTimer(ui: PaneUI)
+	if tabDragTimerId ~= nil then
+		ui.cancel(tabDragTimerId)
+		tabDragTimerId = nil
+	end
+end
+
 local function beginTabPress(ui: PaneUI)
 	tabDragPressed = true
 	tabDragSeq += 1
 	local seq = tabDragSeq
+	cancelTabDragTimer(ui)
 	-- Safety auto-release if drag cancels via Escape without pointercancel
-	ui.after(15000, function(u)
+	tabDragTimerId = ui.after(15000, function(u)
 		if seq == tabDragSeq and tabDragPressed then
+			tabDragTimerId = nil
 			tabDragPressed = false
 			flushPendingModel(u)
 		end
@@ -930,14 +1779,16 @@ end
 local function releaseTabPress(ui: PaneUI, delayMs: number?)
 	tabDragSeq += 1
 	local seq = tabDragSeq
+	cancelTabDragTimer(ui)
 	local waitMs = delayMs or 50
 	if waitMs <= 0 then
 		tabDragPressed = false
 		flushPendingModel(ui)
 		return
 	end
-	ui.after(waitMs, function(u)
+	tabDragTimerId = ui.after(waitMs, function(u)
 		if seq == tabDragSeq then
+			tabDragTimerId = nil
 			tabDragPressed = false
 			flushPendingModel(u)
 		end
@@ -948,7 +1799,35 @@ return {
 	mount = function(ui: PaneUI, model: SidebarModel)
 		tabDragPressed = false
 		tabDragSeq = 0
+		tabDragTimerId = nil
+		tabPressStartX = nil
+		tabPressStartY = nil
+		lastSearchOpen = model.searchOpen and not model.panelCollapsed
 		pendingModel = nil
+		lastSegSig = ""
+		topOrderSig = ""
+		lastTopSessSig = ""
+		lastShownTabId = nil
+		lastHasAnySplit = false
+		lastLayoutSig = ""
+		lastFootSig = ""
+		lastModel = nil
+		localSearchText = model.searchQuery or ""
+		table.clear(topTabNodes)
+		table.clear(topTabSigs)
+		table.clear(lastProjectSigs)
+		table.clear(slotMetas)
+		table.clear(slotRootNodes)
+		table.clear(slotOwnedChildren)
+		table.clear(slotOwnedElapsed)
+		table.clear(slotOwnedDrag)
+		table.clear(sectionMetas)
+		table.clear(sectionBadgeSigs)
+		table.clear(liveElapsedKeys)
+		table.clear(liveRttKeys)
+		table.clear(liveHostDotKeys)
+		table.clear(liveSegTitleKeys)
+		table.clear(projDragKeys)
 
 		ui.el("root", "", "div")
 		ui.classes("root", "ho-root")
@@ -1125,13 +2004,51 @@ return {
 		ui.classes("sb_width_pill", "ho-sb-wpill")
 		ui.text("sb_width_pill", tostring(currentSbWidth) .. " px")
 
-		-- 4-way + center docking overlay shown while dragging a nested tab row (folder-splitter DockOverlayView parity)
+		-- Custom Orca-style horizontal top tab strip (tabs-h mode only; persistent scroll container preserves scrollLeft)
+		ui.el("tbar", "root", "div")
+		ui.classes("tbar", "ho-tbar ho-hidden")
+
+		ui.el("tbar_sess", "tbar", "div")
+		ui.classes("tbar_sess", "ho-tsess")
+		ui.attr("tbar_sess", "role", "button")
+		ui.attr("tbar_sess", "title", "Switch session or project (Ctrl+Alt+P)")
+		ui.bind("tbar_sess", "click")
+
+		ui.el("tbar_sess_dot", "tbar_sess", "span")
+		ui.classes("tbar_sess_dot", "ho-tsess-dot")
+
+		ui.el("tbar_sess_nm", "tbar_sess", "span")
+		ui.classes("tbar_sess_nm", "ho-tsess-nm")
+
+		ui.el("tbar_sep", "tbar", "div")
+		ui.classes("tbar_sep", "ho-tbar-sep")
+
+		ui.el("tbar_tabs", "tbar", "div")
+		ui.classes("tbar_tabs", "ho-ttabs")
+		ui.attr("tbar_tabs", "role", "tablist")
+
+		ui.el("tbar_add", "tbar", "div")
+		ui.classes("tbar_add", "ho-tadd")
+		ui.attr("tbar_add", "role", "button")
+		ui.attr("tbar_add", "title", "New tab (Ctrl+Shift+T)")
+		ui.attr("tbar_add", "aria-label", "New tab")
+		ui.icon("tbar_add", "plus")
+		ui.bind("tbar_add", "click")
+
+		-- Inline detach zone placed to the RIGHT of "+" (never overlaps existing tabs)
+		ui.el("tbar_drop", "tbar", "div")
+		ui.classes("tbar_drop", "ho-tbar-drop")
+		ui.attr("tbar_drop", "data-drop-accept", "tab:")
+		ui.bind("tbar_drop", "drop")
+		ui.text("tbar_drop", "+ Separate tab")
+
+		-- 4-way + center docking overlay shown while dragging a sidebar tab row or top tab bar pill
 		ui.el("split_stage", "root", "div")
 		ui.classes("split_stage", "ho-split-stage")
 
 		ui.el("split_hint", "split_stage", "div")
 		ui.classes("split_hint", "ho-split-hint")
-		ui.text("split_hint", "Drop near an edge to split · Center to swap or split · Esc cancels")
+		ui.text("split_hint", "Drop near an edge to split · Top bar to separate or reorder · Esc cancels")
 
 		for _, spec in {
 			{ key = "split_prev_left", cls = "ho-split-prev ho-prev-left", text = "Split left" },
@@ -1156,6 +2073,10 @@ return {
 			ui.classes(dz.key, dz.cls)
 			ui.attr(dz.key, "data-drop-accept", "tab:")
 			ui.bind(dz.key, "drop")
+		end
+
+		if localSearchText ~= "" then
+			ui.field("search_input", localSearchText)
 		end
 
 		render(ui, model)
@@ -1292,12 +2213,7 @@ return {
 			return
 		end
 
-		-- Header controls
-		if ev.key == "btn_search" and ev.ev == "click" then
-			ui.after(20, function(u)
-				u.focus("search_input")
-			end)
-		end
+		-- Focus for search_input is triggered in render() right when model.searchOpen becomes true
 
 		-- Header Add (+) menu
 		if ev.key == "btn_add" and ev.ev == "click" then
@@ -1344,8 +2260,32 @@ return {
 		-- Delete group & Remove project go straight to window.luau for native cx:pick confirmation
 		-- (ui.confirm is unreliable on sidebar.panel window mounts in Tern 0.9.61)
 
-		-- Context menus (nested child tabs, project rows & group headers)
+		-- Context menus (top tabs, nested child tabs, project rows & group headers)
 		if ev.ev == "contextmenu" then
+			local ttInfo = topTabByKey[ev.key]
+			if ttInfo then
+				local t = ttInfo.tab
+				local rows: { any } = {
+					{ id = "ttab:focus:" .. tostring(t.paneId), label = "Focus tab" },
+					{ id = "ttab:rename:" .. tostring(t.id), label = "Rename tab…" },
+				}
+				if t.isRenamed then
+					table.insert(rows, { id = "ttab:clearname:" .. tostring(t.id), label = "Clear custom name" })
+				end
+				if ttInfo.draggable then
+					table.insert(rows, "-")
+					if t.paneCount > 1 then
+						table.insert(rows, { id = "ttab:detach:" .. tostring(t.paneId) .. ":" .. tostring(t.id), label = "Separate pane to new tab" })
+					end
+					table.insert(rows, { id = "ttab:split:right:" .. tostring(t.paneId) .. ":" .. tostring(t.id), label = "Split right with tab" })
+					table.insert(rows, { id = "ttab:split:down:" .. tostring(t.paneId) .. ":" .. tostring(t.id), label = "Split down with tab" })
+				end
+				table.insert(rows, "-")
+				table.insert(rows, { id = "ttab:close:" .. tostring(t.paneId) .. ":" .. tostring(t.id), label = "Close tab…", destructive = true })
+				ui.menu(ev.key, rows, { x = ev.clientX, y = ev.clientY })
+				return
+			end
+
 			local chInfo = childByKey[ev.key]
 			if chInfo then
 				local pIdx = tostring(chInfo.projIdx)
@@ -1357,8 +2297,11 @@ return {
 				if ch.isRenamed then
 					table.insert(rows, { id = "ch:clearname:" .. pIdx .. ":" .. tostring(ch.tabId), label = "Clear custom name" })
 				end
+				if ch.isSplit and chInfo.draggable then
+					table.insert(rows, { id = "ch:detach:" .. tostring(ch.paneId) .. ":" .. tostring(ch.tabId), label = "Separate pane to new tab" })
+				end
 				table.insert(rows, "-")
-				table.insert(rows, { id = "ch:close:" .. pIdx .. ":" .. tostring(ch.paneId) .. ":" .. tostring(ch.tabId), label = "Close tab…", destructive = true })
+				table.insert(rows, { id = "ch:close:" .. pIdx .. ":" .. tostring(ch.paneId) .. ":" .. tostring(ch.tabId), label = if ch.isSplit then "Close pane…" else "Close tab…", destructive = true })
 				ui.menu(ev.key, rows, { x = ev.clientX, y = ev.clientY })
 				return
 			end
@@ -1368,22 +2311,29 @@ return {
 				local idx = tonumber(idxStr)
 				local p = if idx then projectIndexMap[idx] else nil
 				if p then
+					local tok = projectToken(p)
 					local rows: { any } = {
-						{ id = "open:" .. tostring(p.index), label = if p.state == "base" then "Open session" else "Switch to session" },
-						{ id = "newtab:" .. tostring(p.index), label = "New tab in project" },
-						"-",
-						{ id = "pin:" .. tostring(p.index), label = if p.pinned then "Unpin from top" else "Pin to top" },
-						{ id = "move:" .. tostring(p.index), label = "Move to group…" },
-						{ id = "color:" .. tostring(p.index), label = "Change color…" },
-						{ id = "rename:" .. tostring(p.index), label = "Rename…" },
-						{ id = "copy:" .. tostring(p.index), label = "Copy path" },
+						{ id = "open:" .. tok, label = if p.state == "base" then "Open session" else "Switch to session" },
+						{ id = "newtab:" .. tok, label = "New tab in project" },
 					}
-					if p.state ~= "base" then
-						table.insert(rows, "-")
-						table.insert(rows, { id = "close:" .. tostring(p.index), label = "Close session", destructive = true })
+					if p.state ~= "base" and #p.children > 0 then
+						table.insert(rows, {
+							id = "fold:" .. tok,
+							label = if p.collapsed then ("Expand tabs (" .. tostring(#p.children) .. ")") else ("Collapse tabs (" .. tostring(#p.children) .. ")"),
+						})
 					end
 					table.insert(rows, "-")
-					table.insert(rows, { id = "remove:" .. tostring(p.index), label = "Remove from list…", destructive = true })
+					table.insert(rows, { id = "pin:" .. tok, label = if p.pinned then "Unpin from top" else "Pin to top" })
+					table.insert(rows, { id = "move:" .. tok, label = "Move to group…" })
+					table.insert(rows, { id = "color:" .. tok, label = "Change color…" })
+					table.insert(rows, { id = "rename:" .. tok, label = "Rename…" })
+					table.insert(rows, { id = "copy:" .. tok, label = "Copy path" })
+					if p.state ~= "base" then
+						table.insert(rows, "-")
+						table.insert(rows, { id = "close:" .. tok, label = "Close session", destructive = true })
+					end
+					table.insert(rows, "-")
+					table.insert(rows, { id = "remove:" .. tok, label = "Remove from list…", destructive = true })
 					ui.menu(ev.key, rows, { x = ev.clientX, y = ev.clientY })
 				end
 				return
@@ -1397,30 +2347,66 @@ return {
 			return
 		end
 
-		-- Defer UI-VM renders locally while a draggable child tab is pressed/dragged
+		-- Defer UI-VM renders locally while any draggable sidebar tab, top tab, or project row is pressed/dragged
 		if ev.key == "root" and (ev.ev == "pointerup" or ev.ev == "pointercancel") then
+			if ev.ev == "pointercancel" then
+				tabPressStartX = nil
+				tabPressStartY = nil
+			end
 			if tabDragPressed then
 				releaseTabPress(ui, 50)
 			end
 			return
 		end
 		local chDragInfo = childByKey[ev.key]
-		if chDragInfo then
+		local ttDragInfo = topTabByKey[ev.key]
+		local isProjDrag = projDragKeys[ev.key] == true
+		if chDragInfo or ttDragInfo or isProjDrag then
+			local isDraggable = (chDragInfo ~= nil and chDragInfo.draggable) or (ttDragInfo ~= nil and ttDragInfo.draggable) or isProjDrag
 			if ev.ev == "pointerdown" and (ev.button == nil or ev.button == "primary") then
-				if chDragInfo.draggable then
+				if isDraggable then
+					if type(ev.clientX) == "number" and type(ev.clientY) == "number" then
+						tabPressStartX = ev.clientX
+						tabPressStartY = ev.clientY
+					else
+						tabPressStartX = nil
+						tabPressStartY = nil
+					end
 					beginTabPress(ui)
 				end
 				return
 			elseif ev.ev == "pointerup" or ev.ev == "pointercancel" then
+				-- Keep start coords across pointerup so a subsequent drop event still runs the 24px deadzone
+				if ev.ev == "pointercancel" then
+					tabPressStartX = nil
+					tabPressStartY = nil
+				end
 				if tabDragPressed then
 					releaseTabPress(ui, 50)
 				end
 				return
 			elseif ev.ev == "click" and tabDragPressed then
+				tabPressStartX = nil
+				tabPressStartY = nil
 				releaseTabPress(ui, 0)
 			end
 		end
 		if ev.ev == "drop" then
+			local sx, sy = tabPressStartX, tabPressStartY
+			tabPressStartX = nil
+			tabPressStartY = nil
+			-- Ignore tiny (<24px) releases on top-bar targets to prevent accidental detach/reorder
+			local isTopBarDrop = (ev.key == "tbar_drop" or string.sub(ev.key, 1, 5) == "ttab_")
+			if isTopBarDrop and sx ~= nil and sy ~= nil and type(ev.clientX) == "number" and type(ev.clientY) == "number" then
+				local dx = ev.clientX - sx
+				local dy = ev.clientY - sy
+				if (dx * dx + dy * dy) < (24 * 24) then
+					if tabDragPressed then
+						releaseTabPress(ui, 0)
+					end
+					return
+				end
+			end
 			ui.send(ev.key, "drop", ev.value or "")
 			if tabDragPressed then
 				releaseTabPress(ui, 0)
@@ -1437,13 +2423,29 @@ return {
 			sendKey = string.sub(sendKey, 1, -6)
 		end
 
-		-- Normalize search_clear click
+		local pfoldIdxStr = string.match(sendKey, "^pfold_(%d+)$")
+		if pfoldIdxStr and ev.ev == "click" then
+			local pIdx = tonumber(pfoldIdxStr)
+			local pv = if pIdx then projectIndexMap[pIdx] else nil
+			if pv then
+				ui.send("pfold:" .. projectToken(pv), "click", "")
+			end
+			return
+		end
+
+		-- Normalize search_clear click & instant local search filtering (no window buildModel needed)
 		if ev.key == "search_clear" and ev.ev == "click" then
 			localSearchText = ""
 			ui.field("search_input", "")
+			if lastModel then
+				render(ui, lastModel)
+			end
 		end
 		if ev.key == "search_input" and ev.ev == "input" then
 			localSearchText = ev.value or ""
+			if lastModel then
+				render(ui, lastModel)
+			end
 		end
 
 		ui.send(sendKey, ev.ev, ev.value or "")

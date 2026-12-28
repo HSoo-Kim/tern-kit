@@ -23,9 +23,9 @@
 
 ## Features
 
-- **Organize projects in a persistent sidebar.** Collapsible custom groups, drag-and-drop sorting, pins, inline search, and a slim `40px` collapsed rail in horizontal tab mode.
+- **Organize projects in a persistent sidebar.** Collapsible custom groups, per-project card fold/unfold (`⌄` / `›`) with tab-count and status summaries, drag-and-drop sorting, pins, inline search, and a slim `40px` collapsed rail in horizontal tab mode.
 - **Per-project colors and working shimmer.** 12 calibrated colors assigned automatically (or picked via right-click **`Change color…`**), with a subtle text shimmer while a project is `Working`.
-- **Drag tabs to split panes.** Drag any tab or split-pane row inside the selected project onto a translucent 4-way + center overlay to split left/right/top/bottom, re-split inside an already-split tab, or swap panes via center.
+- **Custom top tab bar and drag-to-split panes.** In horizontal tab mode, reorder tabs directly in the top strip, pull tabs down onto a translucent 4-way + center overlay to split/re-split/swap, or drag split panes/tabs to the bar's **`+ Separate tab`** slot to detach them. Also works from selected-project sidebar tab rows.
 - **See live agent status without false spinners.** Authoritative agent states (`Needs you`, `Working`, unread `Done`, quiet `Idle`) tracked per pane, elapsed turn times, async Git branch pills, and one-key attention jumps (`Alt+Shift+N`).
 - **Resize both panes smoothly.** Drag the left sidebar (`184–420px`, default `276px`) or right Files pane (`180px–50vw`, default `347px`) with GPU-composited previews and double-click reset.
 - **Highlight chat output cleanly.** Eight calibrated Markdown emphasis presets (`Tokyo Night` default, `OMP Dark`, `Ember Editorial`, `Catppuccin Mocha`, and more) scoped strictly to chat transcripts.
@@ -59,7 +59,7 @@ Your existing `%APPDATA%\Tern\settings.json` is backed up automatically as `sett
 
 1. **Add your projects.** Click **`+ → New project…`** in the `Projects` header to register local folders or SSH hosts.
 2. **Organize with groups.** Click **`+ → New group…`**, then drag project rows onto group headers. Toggle **`By group`** / **`Flat`** (or **`By host`** under `All`) next to the scope bar.
-3. **Manage live tabs and splits.** Right-click any nested tab row to **Focus**, **Rename…**, **Clear custom name**, or **Close…**. Drag a row inside the selected project onto the translucent overlay to split panes (edge zones) or swap/split side-by-side (center).
+3. **Manage live tabs and splits.** Click **`⌄` / `›`** next to an open project's avatar (or right-click → **Collapse tabs / Expand tabs**) to fold noisy projects into a single summary row with tab count and live status. Right-click any tab or nested tab row to **Focus**, **Rename…**, **Clear custom name**, **Separate pane to new tab**, or **Close…**. Drag a top tab or a row inside the selected project onto the translucent overlay to split/swap, or drag a split pane to **`+ Separate tab`** in the top bar.
 4. **Pick your chat palette.** Press `Ctrl+Shift+P` and run **`Chat Emphasis: Choose preset…`**. If Korean bold text looks heavy on your font, run **`Toggle bold weight (600 / 700)`**.
 
 <a id="presets"></a>
