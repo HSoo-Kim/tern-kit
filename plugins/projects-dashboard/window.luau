@@ -1,5 +1,5 @@
 --!strict
--- Projects Dashboard plugin for Tern (v1.3.9):
+-- Projects Dashboard plugin for Tern (v1.3.10):
 -- Apple / Linear-inspired workspace dashboard with:
 --   - Host scope segmented bar (All | Local | custom SSH hosts) with RTT & connection details
 --   - Per-project calibrated 12-color palette (auto-assigned + manual override) & working text shimmer
@@ -154,9 +154,11 @@ local function optStr(v: any): string?
 end
 
 -- Live pane transition & attention tracking (keyed by pane ID so split tabs track each block independently)
+-- paneStateSince stores Unix epoch seconds (os.time()) so elapsed times survive window close/reopen.
 local lastPaneState: { [number]: ItemState } = {}
 local paneStateSince: { [number]: number } = {}
 local unreadDonePanes: { [number]: boolean } = {}
+local paneStateDirty = false
 local lastAttentionPaneId: number? = nil
 
 -- Non-blocking async git branch cache keyed by local cwd
@@ -250,6 +252,47 @@ local function toggleProjectFold(p: Project)
 	end
 	kvSet("collapsed_projects", collapsedProjects)
 	scheduleRefresh(16, true)
+end
+
+-- Restore persisted per-pane state timestamps (Unix epoch seconds) across window restarts
+local MAX_PANE_TIME_AGE_SEC = 7 * 86400
+local rawPaneTimes = kvGet("pane_state_times")
+if type(rawPaneTimes) == "table" then
+	local initNow = os.time()
+	for k, v in rawPaneTimes do
+		local pid = tonumber(k)
+		if pid and type(v) == "table" then
+			local st = v.s
+			local ts = v.t
+			if (st == "idle" or st == "working" or st == "waiting")
+				and type(ts) == "number"
+				and ts > 0
+				and ts <= initNow
+				and (initNow - ts) <= MAX_PANE_TIME_AGE_SEC
+			then
+				lastPaneState[pid] = st
+				paneStateSince[pid] = ts
+				if v.d == true and st == "idle" then
+					unreadDonePanes[pid] = true
+				end
+			end
+		end
+	end
+end
+
+local function savePaneStateTimes()
+	local out: { [string]: { s: string, t: number, d: boolean? } } = {}
+	for pid, st in lastPaneState do
+		local ts = paneStateSince[pid]
+		if type(ts) == "number" and ts > 0 then
+			local rec: { s: string, t: number, d: boolean? } = { s = st, t = ts }
+			if unreadDonePanes[pid] == true and st == "idle" then
+				rec.d = true
+			end
+			out[tostring(pid)] = rec
+		end
+	end
+	kvSet("pane_state_times", out)
 end
 
 local function applyFtWidthCss(w: number)
@@ -919,7 +962,7 @@ local function buildSessionDetails(
 		agentByPane[a.pane] = a
 	end
 
-	local nowMs = tern.now()
+	local nowSec = os.time()
 	local seenPaneIds: { [number]: boolean } = {}
 	local rank: { [ItemState]: number } = { base = 0, idle = 1, working = 2, waiting = 3 }
 
@@ -994,20 +1037,37 @@ local function buildSessionDetails(
 
 			local isFocused = (t.session == curSessionId and focusedPane ~= nil and pid == focusedPane)
 
-			-- Track state transitions per pane to surface unread Done pills and elapsed times
+			-- Track state transitions per pane (persisted via os.time() so timers survive window close/reopen)
 			local prev = lastPaneState[pid]
+			local prevDone = (unreadDonePanes[pid] == true)
 			if prev == nil then
 				lastPaneState[pid] = st
-				paneStateSince[pid] = nowMs
+				paneStateSince[pid] = nowSec
+				paneStateDirty = true
 			elseif prev ~= st then
 				if (prev == "working" or prev == "waiting") and st == "idle" and not isFocused then
 					unreadDonePanes[pid] = true
 				end
 				lastPaneState[pid] = st
-				paneStateSince[pid] = nowMs
+				paneStateSince[pid] = nowSec
+				paneStateDirty = true
+			else
+				-- Guard against pane ID reuse after daemon/PC reboot: discard timestamp older than process uptime
+				local savedSec = paneStateSince[pid]
+				local ageSec = if savedSec then (nowSec - savedSec) else -1
+				if savedSec == nil or ageSec < 0 or ageSec > MAX_PANE_TIME_AGE_SEC then
+					paneStateSince[pid] = nowSec
+					paneStateDirty = true
+				elseif pInfo and pInfo.running and pInfo.running.ms > 0 and (ageSec * 1000) > (pInfo.running.ms + 5000) then
+					paneStateSince[pid] = nowSec
+					paneStateDirty = true
+				end
 			end
 			if isFocused or st == "working" or st == "waiting" then
 				unreadDonePanes[pid] = nil
+			end
+			if prevDone ~= (unreadDonePanes[pid] == true) then
+				paneStateDirty = true
 			end
 			local isDone = (unreadDonePanes[pid] == true and st == "idle")
 
@@ -1016,10 +1076,10 @@ local function buildSessionDetails(
 				-- For agents, pInfo.running.ms is omp.exe's total uptime, not the current turn duration
 				local runMs = if not ag and pInfo and pInfo.running and pInfo.running.ms > 0
 					then pInfo.running.ms
-					else (nowMs - (paneStateSince[pid] or nowMs))
+					else math.max(0, (nowSec - (paneStateSince[pid] or nowSec)) * 1000)
 				elapsed = formatElapsed(runMs)
 			elseif st == "waiting" or isDone then
-				elapsed = formatElapsed(nowMs - (paneStateSince[pid] or nowMs))
+				elapsed = formatElapsed(math.max(0, (nowSec - (paneStateSince[pid] or nowSec)) * 1000))
 			end
 
 			local label, fullLabel, isRenamed = resolveChildLabel(t, pInfo, ag, prog, isSplit, paneIdx)
@@ -1053,7 +1113,13 @@ local function buildSessionDetails(
 			lastPaneState[id] = nil
 			paneStateSince[id] = nil
 			unreadDonePanes[id] = nil
+			paneStateDirty = true
 		end
+	end
+
+	if paneStateDirty then
+		paneStateDirty = false
+		savePaneStateTimes()
 	end
 
 	return bySession, paneById, agentByPane
@@ -1824,7 +1890,10 @@ local function jumpNextAttention(cx: WindowCx)
 		return
 	end
 	lastAttentionPaneId = target.paneId
-	unreadDonePanes[target.paneId] = nil
+	if unreadDonePanes[target.paneId] then
+		unreadDonePanes[target.paneId] = nil
+		paneStateDirty = true
+	end
 	focusProjectPane(cx, proj, target.paneId)
 end
 
@@ -2856,7 +2925,10 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 		if ttFocusPane then
 			local paneId = tonumber(ttFocusPane)
 			if paneId then
-				unreadDonePanes[paneId] = nil
+				if unreadDonePanes[paneId] then
+					unreadDonePanes[paneId] = nil
+					paneStateDirty = true
+				end
 				pcall(function()
 					evCx.layout:focus(paneId)
 				end)
@@ -2903,7 +2975,10 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 			local tabId = tonumber(chFocusTab)
 			local store = loadStore()
 			if pIdx and paneId and store.projects[pIdx] then
-				unreadDonePanes[paneId] = nil
+				if unreadDonePanes[paneId] then
+					unreadDonePanes[paneId] = nil
+					paneStateDirty = true
+				end
 				focusProjectPane(evCx, store.projects[pIdx], paneId)
 			end
 			return
@@ -3213,7 +3288,10 @@ local function handleEvent(ev: PaneEvent, evCx: WindowCx)
 		local tabId = tonumber(ttTabStr)
 		local t = if tabId then findTabInfo(evCx, tabId) else nil
 		if t then
-			unreadDonePanes[t.pane] = nil
+			if unreadDonePanes[t.pane] then
+				unreadDonePanes[t.pane] = nil
+				paneStateDirty = true
+			end
 			pcall(function()
 				evCx.layout:focus(t.pane)
 			end)

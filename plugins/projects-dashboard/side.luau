@@ -1,5 +1,5 @@
 --!strict
--- Apple / Linear-inspired workspace dashboard UI bundle for Tern (v1.3.9).
+-- Apple / Linear-inspired workspace dashboard UI bundle for Tern (v1.3.10).
 -- Features:
 --   - Clean collapsible header (slim 40px rail in horizontal tabs mode) with Search, Active, Add (+), More (⋯)
 --   - macOS-style segmented host scope control (All | Local | custom hosts) + Host/Flat ↔ Group view toggle
