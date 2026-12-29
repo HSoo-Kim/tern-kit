@@ -1,10 +1,13 @@
 {
   "theme": "Dark",
-  "theme_dark": "ember",
+  "theme_dark": "anthracite",
+  "theme_light": "cyberpunk",
   "color_adjustments": {
     "luminance": -2,
     "gamma": 101
   },
+  "confirm_close": "never",
+  "font_size": 12,
   "pane_headers": "Always",
   "material": "Solid",
   "agents": {
@@ -14,9 +17,10 @@
     ]
   },
   "keybinds": {
-    "ctrl+alt+a": "new_agent_block",
-    "ctrl+=": "increase_font_size",
     "ctrl+-": "decrease_font_size",
-    "ctrl+0": "reset_font_size"
+    "ctrl+0": "reset_font_size",
+    "ctrl+=": "increase_font_size",
+    "ctrl+alt+a": "new_agent_block",
+    "ctrl+shift+a": "unbind"
   }
 }

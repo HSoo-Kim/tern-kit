@@ -93,9 +93,9 @@ Tern의 `ember` 다크 페인 배경(`#282c34`) 기준 실측 명암비입니다
 | `Ctrl+Shift+P` | 명령 팔레트 (`Chat Emphasis`, 정렬, 접두사 제거, 사이드바 너비) |
 
 <details>
-<summary><strong>ALCapture(<code>Ctrl+Shift+A</code>) 단축키가 겹칠 때</strong></summary>
+<summary><strong>기본 <code>Ctrl+Shift+A</code> 단축키를 다시 쓰고 싶을 때</strong></summary>
 
-`%APPDATA%\Tern\settings.json`의 `"keybinds"`에 `"ctrl+shift+a": "unbind"`를 추가하세요. 알캡쳐를 쓰지 않는 환경과 충돌하지 않도록 기본값에서는 빼 두었습니다.
+알캡쳐(ALCapture)와 충돌하지 않도록 `settings.json`에 `"ctrl+shift+a": "unbind"`가 기본 포함돼 있습니다. 알캡쳐를 쓰지 않는다면 `%APPDATA%\Tern\settings.json`의 `"keybinds"`에서 해당 줄을 지우세요.
 
 </details>
 
@@ -115,7 +115,7 @@ Tern의 `ember` 다크 페인 배경(`#282c34`) 기준 실측 명암비입니다
 
 | 포함 | 제외 |
 | --- | --- |
-| `settings.json` (`ember`, `pane_headers: "Always"`, `auto_acp: true`, `keep_tui: ["agy"]`, `Ctrl+=`/`-`/`0` 확대·축소) | 개인 `projects.json`, `kv.json` |
+| `settings.json` (`anthracite`/`cyberpunk`, `font_size: 12`, `confirm_close: "never"`, `pane_headers: "Always"`, `auto_acp: true`, `keep_tui: ["agy"]`, `Ctrl+=`/`-`/`0` 확대·축소, `Ctrl+Shift+A` 해제) | 개인 `projects.json`, `kv.json` |
 | `plugins/projects-dashboard/` (빈 템플릿) | `files.json` 최근 폴더 기록 |
 | `plugins/chat-emphasis/` (8종 프리셋 + `Off`) | `host_key_v2`, `account.lock`, `pair_offers` |
 | `plugins/material-icons/` (MIT, v5.41.0) | 로그, 대화 기록, 서버 IP, 로컬 경로 |

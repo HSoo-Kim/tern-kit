@@ -93,9 +93,9 @@ Colors are calibrated against Tern's dark `ember` pane background (`#282c34`). S
 | `Ctrl+Shift+P` | Command Palette (`Chat Emphasis`, sort mode, prefix strip, sidebar width) |
 
 <details>
-<summary><strong>Conflict with ALCapture (<code>Ctrl+Shift+A</code>)?</strong></summary>
+<summary><strong>Want the stock <code>Ctrl+Shift+A</code> shortcut back?</strong></summary>
 
-Add `"ctrl+shift+a": "unbind"` under `"keybinds"` in `%APPDATA%\Tern\settings.json`. It is left unbound-free by default so users without ALCapture keep the stock shortcut.
+`settings.json` includes `"ctrl+shift+a": "unbind"` by default to avoid conflicting with ALCapture. Remove that line under `"keybinds"` in `%APPDATA%\Tern\settings.json` if you don't use ALCapture.
 
 </details>
 
@@ -115,7 +115,7 @@ If you want a local agent to run jobs on a registered remote Linux server and re
 
 | Included | Excluded |
 | --- | --- |
-| `settings.json` (`ember`, `pane_headers: "Always"`, `auto_acp: true`, `keep_tui: ["agy"]`, `Ctrl+=`/`-`/`0` zoom) | Personal `projects.json` and `kv.json` |
+| `settings.json` (`anthracite`/`cyberpunk`, `font_size: 12`, `confirm_close: "never"`, `pane_headers: "Always"`, `auto_acp: true`, `keep_tui: ["agy"]`, `Ctrl+=`/`-`/`0` zoom, `Ctrl+Shift+A` unbound) | Personal `projects.json` and `kv.json` |
 | `plugins/projects-dashboard/` (empty template) | `files.json` folder history |
 | `plugins/chat-emphasis/` (8 presets + `Off`) | `host_key_v2`, `account.lock`, `pair_offers` |
 | `plugins/material-icons/` (MIT, v5.41.0) | Logs, session transcripts, server IPs, local paths |
